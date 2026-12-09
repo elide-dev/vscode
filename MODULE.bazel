@@ -31,13 +31,6 @@ npm.npm_translate_lock(
         "//packages/vscode:package.json",
     ],
     pnpm_lock = "//:pnpm-lock.yaml",
-    # vsce's secret scan loads its rule and formatter packages by name from `@secretlint/*` packages that do not depend
-    # on them: it relies on a hoisted node_modules. Link them at the root, where those lookups end up.
-    public_hoist_packages = {
-        "@secretlint/secretlint-formatter-sarif": [""],
-        "@secretlint/secretlint-rule-no-dotenv": [""],
-        "@secretlint/secretlint-rule-preset-recommend": [""],
-    },
     update_pnpm_lock = True,
     verify_node_modules_ignored = "//:.bazelignore",
 )

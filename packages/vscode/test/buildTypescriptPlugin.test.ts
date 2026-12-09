@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+// The JavaScript tsserver that loads plugins, as VS Code's does; the compiler in `typescript` 7 has no such API.
+import ts from "typescript-tsserver";
 
 const extensionRoot = fileURLToPath(new URL("../", import.meta.url));
 const buildTypes = join(extensionRoot, "node_modules/elide-build-typescript-plugin/build.d.ts");

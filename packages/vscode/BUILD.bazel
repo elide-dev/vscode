@@ -193,12 +193,7 @@ js_binary(
 
 js_run_binary(
     name = "vsix",
-    srcs = [
-        ":extension",
-        "//:node_modules/@secretlint/secretlint-formatter-sarif",
-        "//:node_modules/@secretlint/secretlint-rule-no-dotenv",
-        "//:node_modules/@secretlint/secretlint-rule-preset-recommend",
-    ],
+    srcs = [":extension"],
     outs = ["elide.vsix"],
     args = ["elide.vsix"],
     chdir = package_name(),
@@ -223,9 +218,9 @@ bun_test(
         "package.json",
         ":node_modules/@elide/ide-core",
         ":node_modules/qrcode",
+        ":node_modules/typescript-tsserver",
         ":node_modules/yauzl",
         ":typescript_plugin",
-        "//:node_modules/typescript",
     ],
 )
 
