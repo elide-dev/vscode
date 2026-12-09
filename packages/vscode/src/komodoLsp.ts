@@ -98,7 +98,8 @@ const EXIT_GRACE_MS = 30_000;
 /** A `komodo/previews` answer: entries shaped like compiled discovery's, plus each preview's source ranges. */
 export interface KomodoPreviews {
   previews: { methodFQN: string; previewId: string; name: string; previewParams: Record<string, string>; methodParams: Record<string, string>[] }[];
-  errors: lsp.Diagnostic[];
+  /** Komodo reports plain-text messages, never the markup LSP 3.18 also permits. */
+  errors: (Omit<lsp.Diagnostic, "message"> & { message: string })[];
 }
 
 /** A `komodo/preview/open` answer: a preview session served in the language server's process, on a loopback port. */
