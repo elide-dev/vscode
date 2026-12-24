@@ -2,7 +2,7 @@
   "name": "elide",
   "displayName": "Elide",
   "description": "Elide for Kotlin, Java and Android: project sync, build/run/debug, device-free Compose previews, deployment targets, Logcat and tests.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "preview": true,
   "publisher": "elide",
   "author": "Elide Technologies, Inc.",
