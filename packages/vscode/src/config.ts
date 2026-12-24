@@ -57,6 +57,10 @@ export interface ElideConfig {
   codeLens: boolean;
   /** `-f` build flags added to every Elide invocation (`elide.flags`). */
   flags: string[];
+  /** Offer the folder's `elide mcp` server to VS Code's agents (`elide.mcp.enabled`). */
+  mcpEnabled: boolean;
+  /** Java language server for the folder: none, or Elide's (`elide.java.languageServer`). */
+  javaLanguageServer: "off" | "elide";
   /** Default CLI options per command (`elide.build.options`, `elide.run.options`, …). */
   commandOptions: Record<ElideCommand, Record<string, ElideOptionValue>>;
 }
@@ -109,6 +113,8 @@ export function readConfig(scope?: vscode.ConfigurationScope): ElideConfig {
     composePreviewMcp: window.get<boolean>("android.composePreview.mcp.enabled", true),
     codeLens: c.get<boolean>("codeLens.enabled", true),
     flags: elideStringArrayFrom(c.get("flags")),
+    mcpEnabled: c.get<boolean>("mcp.enabled", true),
+    javaLanguageServer: c.get<string>("java.languageServer", "off") === "elide" ? "elide" : "off",
     commandOptions: {
       build: elideOptionsFrom(c.get("build.options")),
       run: elideOptionsFrom(c.get("run.options")),

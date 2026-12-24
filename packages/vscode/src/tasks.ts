@@ -18,6 +18,7 @@ import {
 } from "@elide/ide-core";
 import * as vscode from "vscode";
 import { configuredInvocation, readConfig } from "./config.js";
+import { reportEnvironmentFailure } from "./environment.js";
 import type { ElideProject, ElideWorkspace } from "./projects.js";
 import { WorkspacePaths } from "./workspacePaths.js";
 
@@ -232,7 +233,10 @@ export class ElideTaskProvider implements vscode.TaskProvider<vscode.Task> {
     return candidates[0] ?? { root: folder.uri.fsPath, manifestPath: path.join(folder.uri.fsPath, "elide.pkl"), folder };
   }
 
-  /** Native task terminal plus a structured progress stream; failure handlers receive Elide's error and hint. */
+  /**
+   * Native task terminal plus a structured progress stream; failure handlers receive Elide's error and hint. A
+   * failure the environment explains (a missing component or pinned release) offers its fix instead.
+   */
   async createTask(project: ElideProject, def: ElideTaskDefinition, label?: string, name?: string, onFailure?: (failed: ElideTaskFailure) => void): Promise<vscode.Task> {
     const rel = path.relative(project.folder.uri.fsPath, project.root);
     const suffix = rel ? ` (${rel})` : "";
@@ -242,8 +246,11 @@ export class ElideTaskProvider implements vscode.TaskProvider<vscode.Task> {
     const env = { ...elide.env };
     if (process.env.NO_COLOR === undefined && env.NO_COLOR === undefined) env.FORCE_COLOR ??= process.env.FORCE_COLOR ?? "1";
     elide.env = env;
-    const execution = await this.workspace.taskProgress.execution(taskName, { ...elide, bin: elide.dist.bin }, onFailure
-      ? (failed) => onFailure({ ...failed, name: taskName, reveal: () => revealTerminal(taskName) }) : undefined);
+    const execution = await this.workspace.taskProgress.execution(taskName, { ...elide, bin: elide.dist.bin }, (failed) => {
+      if (reportEnvironmentFailure(this.workspace, project, elide.argv, failed.exitCode, failed.stderr)) return;
+      const { reportHint, ...rest } = failed;
+      onFailure?.({ ...rest, name: taskName, reveal: () => revealTerminal(taskName), ...(reportHint ? { report: path.resolve(project.root, reportHint.page) } : {}) });
+    });
     const task = new vscode.Task(def, project.folder, taskName, ELIDE_TASK_TYPE, execution, ["$elide"]);
     task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Shared, clear: true, echo: false };
     return task;
@@ -257,6 +264,10 @@ export interface ElideTaskFailure {
   /** Elide's exit code; `undefined` when it could not be started. */
   exitCode: number | undefined;
   failure: ElideFailure;
+  /** What it wrote to stderr, as text. */
+  stderr: string;
+  /** The report page its `Report:` line named, absolute. */
+  report?: string;
   /** Bring the task's terminal forward. */
   reveal(): void;
 }

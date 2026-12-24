@@ -42,6 +42,14 @@ describe("resolveJdk", () => {
     expect((await resolveJdk(manifest, dist, { ...fs, env: { HOME: "/home/u", JAVA_HOME: "/opt/jdk17" } }))?.home).toBe("/opt/jdk17");
   });
 
+  test("the project toolchain's JDK comes right after the override, as long as it is a JDK", async () => {
+    const manifest = decodeManifest("{}");
+    const env = { HOME: "/home/u", JAVA_HOME: "/opt/jdk17" };
+    expect((await resolveJdk(manifest, dist, { ...fs, env, toolchain: `${sdkRoot}/21` }))?.home).toBe(`${sdkRoot}/21`);
+    expect((await resolveJdk(manifest, dist, { ...fs, env, toolchain: `${sdkRoot}/21`, override: `${sdkRoot}/17` }))?.home).toBe(`${sdkRoot}/17`);
+    expect((await resolveJdk(manifest, dist, { ...fs, env, toolchain: "/elide" }))?.home).toBe("/opt/jdk17");
+  });
+
   test("returns the JDK home with symlinks resolved, such as SDKMAN's `current`", async () => {
     const manifest = decodeManifest("{}");
     const realpath = (p: string) => (p === `${sdkRoot}/current` ? `${sdkRoot}/25` : p);

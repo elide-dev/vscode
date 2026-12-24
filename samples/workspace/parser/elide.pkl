@@ -1,6 +1,6 @@
 amends "elide:project.pkl"
-import "elide:Jvm.pkl" as Jvm
-import "elide:Sources.pkl" as Sources
+import "elide:jvm.pkl" as Jvm
+import "elide:sources.pkl" as Sources
 
 name = "parser"
 description = "Reads access-log text into model records"
@@ -19,13 +19,9 @@ sources {
 }
 
 dependencies {
-  maven {
-    packages {
-      // A sibling's JAR, not a Maven coordinate: `model` is built on demand, only when a task
-      // that actually consumes this classpath is scheduled.
-      module.project("model")
-    }
-  }
+  // A sibling's JAR, not a Maven coordinate: `model` is built on demand, only when a task
+  // that actually consumes this classpath is scheduled.
+  module.project("model")
 }
 
 artifacts {

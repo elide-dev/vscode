@@ -75,7 +75,10 @@ export function parseManifestBuildExtensions(text: string): ManifestBuildExtensi
 function addLiteral(token: Token | undefined, found: ManifestBuildExtension[]): void {
   const value = token?.value;
   if (!token || !value || /^(?:url:|npm:|maven:|https?:\/\/)/.test(value) || /[\0\r\n]/.test(value)) return;
-  found.push({ path: value, start: token.start + 1, end: token.end - 1 });
+  // A file of the project is written `file:<path>` since Elide 1.7; the link covers the path.
+  const prefix = value.startsWith("file:") ? "file:".length : 0;
+  if (value.length === prefix) return;
+  found.push({ path: value.slice(prefix), start: token.start + 1 + prefix, end: token.end - 1 });
 }
 
 function separator(token: Token): boolean {

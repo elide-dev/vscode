@@ -3,8 +3,8 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
-  adbExecutable, androidPlatformApiLevel, decodeManifest, isSupportedElideVersion, MIN_ELIDE_VERSION,
-  looksLikeJdk, parseAdbDevices, parseElideVersion, resolveElideDistribution, resolveJdk,
+  adbExecutable, androidPlatformApiLevel, decodeManifest, ElideCli, isSupportedElideVersion,
+  looksLikeJdk, parseAdbDevices, resolveElideDistribution, resolveJdk, UnsupportedElideVersionError,
   type ElideDistribution,
 } from "@elide/ide-core";
 import * as vscode from "vscode";
@@ -110,10 +110,14 @@ export async function inspectAndroidReadiness(
     let distribution: ElideDistribution | undefined;
     await check("elide", "Elide CLI", [settings("elide.home"), output], async () => {
       distribution = resolveElideDistribution({ explicitHome: config.home });
-      const version = (await probe(distribution.bin, ["--version"])).split(/\r?\n/)[0] ?? "";
-      const minimum = `${MIN_ELIDE_VERSION.major}.${MIN_ELIDE_VERSION.minor}.${MIN_ELIDE_VERSION.patch}`;
-      add("elide", !parseElideVersion(version) ? "unknown" : isSupportedElideVersion(version) ? "ok" : "error", "Elide CLI",
-        `${distribution.bin}\nVersion: ${version || "not reported"}. Minimum supported by this extension: ${minimum}.`, [settings("elide.home"), output]);
+      let version: string | undefined;
+      try {
+        version = (await new ElideCli(distribution, project.root).capabilities({ signal })).version;
+      } catch (e) {
+        if (!(e instanceof UnsupportedElideVersionError)) throw e;
+      }
+      add("elide", version !== undefined && isSupportedElideVersion(version) ? "ok" : "error", "Elide CLI",
+        `${distribution.bin}\nVersion: ${version ?? "older than 1.7"}. Minimum supported by this extension: 1.7.0.`, [settings("elide.home"), output]);
     });
     await check("jdk", "JDK for Kotlin analysis", [settings("elide.jdk.home"), sync], async () => {
       // The model retains the manifest-selected home; without a model, explicitly report the

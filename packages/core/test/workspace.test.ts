@@ -65,6 +65,15 @@ describe("ArtifactIndex", () => {
     expect(artifactProjectRoot("/ws/model/.dev/android/libraries/androidx/core/core/1.13.0/classes.jar")).toBeUndefined();
     expect(artifactProjectRoot("/ws/model/.dev/android/ui/classes.jar")).toBe("/ws/model");
   });
+
+  test("an output of a task tree is read as the `.dev` path it stands for", () => {
+    const staged = "/ws/app/../model/.dev/out/android-classes-ui/trees/t0123456789abcdef01234567/android/ui/classes.jar";
+    expect(index.resolve(staged)).toEqual({ project: "model", name: "ui", staged: true });
+    expect(artifactProjectRoot(staged)).toBe("/ws/model");
+    const exploded = "/ws/model/.dev/out/android-libraries/trees/t0123456789abcdef01234567/android/libraries/androidx/core/core/1.13.0/classes.jar";
+    expect(index.resolve(exploded)).toBeUndefined();
+    expect(artifactProjectRoot(exploded)).toBeUndefined();
+  });
 });
 
 describe("source sets behind an artifact", () => {
@@ -129,11 +138,7 @@ workspace {
 }
 
 dependencies {
-  maven {
-    packages {
-      "com.google.guava:guava:33.4.8-jre"
-    }
-  }
+  "maven:com.google.guava:guava:33.4.8-jre"
 }
 `;
 
@@ -211,8 +216,8 @@ entries() {
   [ ! -f "$f" ] || cat "$f"
 }
 case "$1" in
-  --version) echo "1.6.1+test" ;;
-  project|manifest)
+  info) echo '{"version":"1.7.0+test"}' ;;
+  project)
     if [ "$3" = "--format=intellij" ]; then
       echo "$PWD" >> .fake/source-exports.log
       cat .fake/workspace.json
@@ -292,10 +297,13 @@ describe("buildProjectModels", () => {
     const root = JSON.parse(fixture("root"));
     root.workspace.members = ["model", "cli"];
     project(ws, root, { main: [stdlib], test: [junit] });
-    project(path.join(ws, "model"), JSON.parse(fixture("model")), { main: [stdlib], test: [junit] });
+    const model = JSON.parse(fixture("model"));
+    // A test set selecting every file below `test/`, beside the sample's Kotlin-only `main`.
+    model.sources.test = { "@type": "elide.sources.SourceSet.OfString", value: "test/**.*" };
+    project(path.join(ws, "model"), model, { main: [stdlib], test: [junit] });
     const modelJar = `${ws}/cli/../model/.dev/artifacts/jar/model/model.jar`;
     const cli = JSON.parse(fixture("cli"));
-    cli.dependencies.maven.packages = [{ "@type": "elide.jvm.MavenPackageDependency.OfProjectArtifact", value: { project: "model" } }];
+    cli.dependencies = [{ "@type": "elide.dependencies.DependencyEntry.OfProjectArtifact", value: { project: "model" } }];
     project(path.join(ws, "cli"), cli, { main: [modelJar, `${ws}/cli/../.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar`], test: [modelJar, junit] });
     for (const member of ["model", "cli"]) recordSourceExport(path.join(ws, member));
     recordSourceExport(ws, ["model", "cli"]);
@@ -381,6 +389,17 @@ describe("buildProjectModels", () => {
       [ws, []],
     ]);
     expect(models[2]!.modules.map((m) => m.name)).toEqual(["cli.main", "cli.test"]);
+  });
+
+  test("a member's generated sources are read from its own store, under the plain task name", async () => {
+    const { ws, cliAtRoot } = workspace();
+    const store = path.join(ws, "model/.dev/out/compile-java-main");
+    const generated = path.join(store, "trees/t0123456789abcdef01234567/jvm/generated-sources/main/java");
+    mkdirSync(generated, { recursive: true });
+    writeFileSync(path.join(store, "latest.tree"), "t0123456789abcdef01234567\n");
+    const models = await buildProjectModels(cliAtRoot, await cliAtRoot.manifest(), { jdk: { override: "/nonexistent" } });
+    const main = models.find((m) => m.name === "model")!.modules.find((m) => m.name === "model.main")!;
+    expect(main.contentRoots.map((root) => root.path)).toContain(generated);
   });
 
   test("one install at the root covers the workspace", async () => {
@@ -483,10 +502,26 @@ cli
   test("a reference to a project the workspace does not hold is a warning, not a dependency", async () => {
     const { ws, cliAtRoot } = workspace();
     const cli = JSON.parse(readFileSync(path.join(ws, "cli", ".fake", "manifest.json"), "utf8"));
-    cli.dependencies.maven.packages.push({ "@type": "elide.jvm.MavenPackageDependency.OfProjectArtifact", value: { project: "ghost" } });
+    cli.dependencies.push({ "@type": "elide.dependencies.DependencyEntry.OfProjectArtifact", value: { project: "ghost" } });
     writeFileSync(path.join(ws, "cli", ".fake", "manifest.json"), JSON.stringify(cli));
     const [, , model] = await build(cliAtRoot);
     expect(model!.warnings).toContain("References unknown workspace project 'ghost'.");
+  });
+
+  test("a compile-only reference is provided, and a source set's own reference reaches only that set", async () => {
+    const { ws, cliAtRoot } = workspace();
+    const file = path.join(ws, "cli", ".fake", "manifest.json");
+    const cli = JSON.parse(readFileSync(file, "utf8"));
+    const request = { "@type": "elide.dependencies.DependencyRequest.OfProjectArtifact", value: { project: "model" } };
+    cli.dependencies = [{ "@type": "elide.dependencies.DependencyGroup", use: { kind: "compileOnly" }, requests: [request] }];
+    cli.sources.test.dependencies = [{ "@type": "elide.dependencies.DependencyEntry.OfProjectArtifact", value: { project: "model" } }];
+    writeFileSync(file, JSON.stringify(cli));
+    // Only the test set's classpath names the JAR; the compile-only reference still relates main to model.
+    writeFileSync(path.join(ws, "cli", ".fake", "classpath-main.txt"), "");
+    const [, model, app] = await build(cliAtRoot);
+    const deps = (name: string) => app!.modules.find((m) => m.sourceSet === name)!.moduleDeps.filter((d) => d.project === model!.root);
+    expect(deps("main").map((d) => [d.module, d.scope])).toEqual([["model.main", "provided"]]);
+    expect(deps("test").map((d) => [d.module, d.scope])).toEqual([["model.main", "test"]]);
   });
 
   test("a standalone project is a workspace of one", async () => {
@@ -656,6 +691,17 @@ describe("buildProjectModels: published Android libraries", () => {
     expect(app!.modules[0]!.libraries.map((l) => l.name)).toContain("Elide: androidx.core:core:1.13.0");
     expect(app!.modules[0]!.moduleDeps).toEqual([]);
     expect(app!.warnings.some((w) => w.includes("not part of this project's workspace"))).toBe(false);
+  });
+
+  test("classpaths are read again once the archives are unpacked into a tree", async () => {
+    const { root, exploded, built, model } = androidProject();
+    const stdlib = `${root}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar`;
+    const tree = `${root}/.dev/out/android-libraries/trees/t0123456789abcdef01234567/android/libraries/androidx/core/core/1.13.0/classes.jar`;
+    mkdirSync(path.join(root, ".fake", "build-android-libraries"));
+    writeFileSync(path.join(root, ".fake", "build-android-libraries", "classpath-main.txt"), [stdlib, tree].join(path.delimiter));
+    const [app] = await model((p) => p !== exploded);
+    expect(built().filter((line) => line.endsWith("android-libraries"))).toHaveLength(1);
+    expect(app!.libraries.find((l) => l.coordinate === "androidx.core:core:1.13.0")?.classes).toBe(tree);
   });
 
   test("the framework and the compiled R reach the model as libraries of the module", async () => {

@@ -131,6 +131,9 @@ mock.module("@elide/ide-core", () => ({
   ...core,
   ElideCli: class {
     constructor(_dist: unknown, readonly root: string) {}
+    async capabilities() {
+      return { version: "1.7.0", components: {}, globalFlags: [], commands: {} };
+    }
     async manifest() {
       return {};
     }

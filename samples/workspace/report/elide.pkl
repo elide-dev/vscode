@@ -1,6 +1,6 @@
 amends "elide:project.pkl"
-import "elide:Jvm.pkl" as Jvm
-import "elide:Sources.pkl" as Sources
+import "elide:jvm.pkl" as Jvm
+import "elide:sources.pkl" as Sources
 
 name = "report"
 description = "Aggregates log records and renders them as text tables"
@@ -19,13 +19,9 @@ sources {
 }
 
 dependencies {
-  maven {
-    packages {
-      // A sibling JAR and a root-pinned coordinate side by side.
-      module.project("model")
-      "org.apache.commons:commons-lang3"
-    }
-  }
+  // A sibling JAR and a root-pinned coordinate side by side.
+  module.project("model")
+  "maven:org.apache.commons:commons-lang3"
 }
 
 artifacts {

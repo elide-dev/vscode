@@ -15,7 +15,10 @@ test, and debug commands are available from the editor.
   stale, and reads the compile classpath of every source set. Modern Elide's resolved source export supplies
   conventional roots such as `src/main/kotlin` for all members in one call, while retaining explicit selectors.
   Manifests nested inside another project (vendored checkouts, samples) are separate builds and are not imported,
-  unless that project declares them as workspace members.
+  unless that project declares them as workspace members. Build outputs the model points into (generated sources,
+  Android `R` and unpacked libraries) live in Elide's task trees under `.dev/out`; a build run outside a sync, in a
+  terminal say, that moves them syncs the folder again without asking. A missing Elide component or pinned release
+  (`.elideversion`) fails the sync with an action that installs it (`elide setup`, `elide use`) and syncs again.
 - **Multi-project workspaces.** A manifest declaring `workspace.members` is synced as one build: a single install at
   the root, then every member's own source sets, classpath and JDK. A member consuming a sibling's artifact with
   `project("name")` depends on the sibling's modules, along with any siblings that artifact brings in the way Elide
@@ -31,7 +34,8 @@ test, and debug commands are available from the editor.
   compiler options.
 - **Mixed-editor checkouts.** A repository can carry both an IntelliJ `.idea` directory and the generated
   `workspace.json`; each editor uses its own.
-- **Tasks.** `elide build`, `elide test`, `elide install`, and one run task per manifest entrypoint.
+- **Tasks.** `elide build`, `elide test`, `elide check`, `elide install`, and one run task per manifest entrypoint;
+  a `tasks.json` task may name any command the installed Elide offers (`"command": "publish"`).
   Task terminals keep colorized process output, stdin and native terminal behavior, including Android build failures.
   **Task Progress** sits beside the terminal inside the existing **Terminal** tab: live build steps, progress,
   durations, skipped-task reasons and cancellation, using the same timeline as syncs. The extension places it there
@@ -53,7 +57,7 @@ test, and debug commands are available from the editor.
   while it runs: each step (reading the manifest, installing dependencies, resolving classpaths, generating
   resources, writing `workspace.json`), the `elide` commands it ran, and the build tasks those reported, each with
   its duration and share of the whole; a task Elide skipped is listed with the reason, such as `Up to date`, since its
-  check takes time too. With Elide 1.6.1 or newer, tasks appear as they start, with the progress they
+  check takes time too. Tasks appear as they start, with the progress they
   report, and the status bar says what Elide is doing and how many of the build's tasks are done. Any row opens its
   output, with timestamps, in an editor; a running operation can be cancelled from the row. The status bar tooltip
   shows where the last sync's time went, and the `Elide` output channel ends each sync with the same breakdown.
@@ -67,7 +71,14 @@ test, and debug commands are available from the editor.
   Compose component previews render locally without a device or emulator, as layoutlib snapshots or, with the
   experimental Komodo engine, as live cards, and refresh while editing. Logcat streams have
   application, priority and text filters. Dagger/Hilt generated sources are included in editor synchronization.
-- **Debugging.** Launch `elide run --debugger` and attach with breakpoints in Kotlin and Java, debug an Android
+- **Checks and reports.** `Elide: Check Project` runs `elide check` and shows its findings (format, lint, types) as
+  diagnostics, named by tool and rule. `Elide: Open Latest Report` opens the newest build, test or check report.
+  Test runs keep their reports, and `Elide: Replay Test Failure…` replays, resumes or reruns a failed test from them.
+- **Feature flags and editor types.** List and set flags (project or local override) and sync the TypeScript and
+  Python types in `.dev/types`; editing `.config/flags.pcf` syncs the types unless the manifest sets `dev.types = false`.
+- **Agents.** Each synced folder's `elide mcp` server appears in VS Code's MCP servers as `Elide (<folder>)`.
+- **Debugging.** Debug JavaScript, TypeScript and Python files with Elide's own debug adapter (`elide-guest`,
+  `elide run --debugger=dap`). Launch `elide run --debugger` and attach with breakpoints in Kotlin and Java, debug an Android
   application on the device it was installed on, or build a Native Image artifact and debug the binary it produced
   under GDB.
 
@@ -75,7 +86,7 @@ test, and debug commands are available from the editor.
 
 | | |
 | --- | --- |
-| [Elide](https://elide.dev) **1.5+** | Found via `elide.home`, `$ELIDE_HOME`, the platform install locations, or `PATH`. **1.6.1+** reports live task progress and resolves a project's classpaths in one call; older releases sync with one call per classpath and show tasks once they finish. |
+| [Elide](https://elide.dev) **1.7.0+** | Found via `elide.home`, `$ELIDE_HOME`, the platform install locations, or `PATH`. A project pinning an older release (`.elideversion`) is refused with the version found. |
 | **Kotlin by JetBrains** (`JetBrains.kotlin-server`, ≥ 0.0.11), for the default language server | Install it from the Marketplace and complete its region/data-sharing prompt. Not needed with Komodo, which requires an explicit native bundle or an Elide CLI implementing managed Komodo commands. |
 | A JDK | `$JAVA_HOME`, SDKMAN, `/Library/Java/JavaVirtualMachines`, `/usr/lib/jvm`, or `elide.jdk.home`. Elide's bundled JDK image cannot be used for symbol resolution: it ships without a `release` file. |
 | An Android SDK, for Android projects | `android.sdk` in the manifest, `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, or where the SDK installs itself on this platform. `Elide: Install Android SDK Components` installs what a build is missing. |
@@ -113,7 +124,12 @@ accept); add it to `.gitignore` instead to cover every clone.
 | --- | --- |
 | `Elide: Sync Project(s)` | Re-run the sync. |
 | `Elide: Show Menu` | Quick pick with the Elide actions (what the status bar item opens). |
-| `Elide: Run Elide Command…` | Pick `build`, `test`, `install` or `run <entrypoint>` and run it as a task, or run, debug or test an Android APK on the deployment target. |
+| `Elide: Run Elide Command…` | Pick `build`, `test`, `check`, `install`, `run <entrypoint>` or any other command the installed Elide reports (asking for its arguments) and run it as a task, or run, debug or test an Android APK on the deployment target. |
+| `Elide: Check Project` | Run `elide check` and show its SARIF findings as diagnostics. |
+| `Elide: Open Latest Report` | Open the newest run's report page (`.dev/reports`) in the browser. |
+| `Elide: Replay Test Failure…` | Pick a failed test of the latest run and replay, resume or (after confirmation) rerun it. |
+| `Elide: List Feature Flags` / `Elide: Set Feature Flag…` / `Elide: Sync Editor Types` | `elide flags list`, `elide flags set KEY VALUE [--local]`, `elide types sync`. |
+| `Elide: Run File` / `Elide: Debug File` | Run a JavaScript, TypeScript or Python file with `elide run`, or debug it over DAP (editor title run menu). |
 | `Elide: New Project…` | Create a project from an Elide template in a directory you pick. |
 | `Elide: Add Workspace Member…` | Create a project inside an existing one and declare it in `workspace.members`. |
 | `Elide: Open Generated Kotlin LSP Workspace` | Open the generated `workspace.json`. |
@@ -158,7 +174,7 @@ JavaScript has a JSDoc variant (`// @ts-check` enables its type diagnostics). Ex
 editor support only: it does not configure standalone `tsc`, install Node.js types or change
 compiler settings.
 
-Declare `"tools/tasks.ts"` in the manifest's `extensions` block and follow its link to the module;
+Declare `"file:tools/tasks.ts"` in the manifest's `extensions` block and follow its link to the module;
 configured `new { from = "..." config { ... } }` entries link too. Navigation reads unsaved manifest
 text, stays within the source tree, and skips remote, computed, raw and multiline declarations.
 Run tasks under **Elide → Tasks → Build targets**. Saving JS/TS modules or helpers refreshes that
@@ -174,7 +190,7 @@ Build/sync need an Elide distribution supporting build extensions, selected with
 | Setting | Default | Description |
 | --- | --- | --- |
 | `elide.home` | `""` | Distribution root containing `bin/elide`. |
-| `elide.jdk.home` | `""` | JDK for symbol resolution; else `jvm.javaHome`, `$JAVA_HOME`, installed JDKs matching `jvm.target`. |
+| `elide.jdk.home` | `""` | JDK for symbol resolution; else the runnable JDK `elide toolchain list` reports, `jvm.javaHome`, `$JAVA_HOME`, installed JDKs matching `jvm.target`. |
 | `elide.sync.onStartup` | `true` | Sync when the workspace opens, or when the folder is added to it. |
 | `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl`, a local Pkl module it imports, amends or extends, or the lockfile changes. |
 | `elide.sync.showProgressNotification` | `true` | Show a notification with the step in progress and a Cancel button while a sync runs for more than two seconds. |
@@ -196,6 +212,8 @@ Build/sync need an Elide distribution supporting build extensions, selected with
 | `elide.android.composePreview.prewarm` | `true` | Start the Compose preview backend when a file with `@Preview` functions is focused. |
 | `elide.android.composePreview.keepAliveMinutes` | `10` | Minutes an unused Compose preview backend stays warm; `0` stops it with its panel. |
 | `elide.android.composePreview.engine` | `"layoutlib"` | `komodo` (experimental) renders live cards inside the workspace's Komodo language server: unsaved Kotlin edits, clicks, keyboard input, compile errors in Problems, and **Inspect** for runtime layout bounds. Requires `elide.kotlinLsp.server` = `komodo`; no fallback to `layoutlib`. See [Komodo Compose preview engine](#komodo-compose-preview-engine-experimental). |
+| `elide.mcp.enabled` | `true` | Offer the folder's `elide mcp` server to VS Code's agents. |
+| `elide.java.languageServer` | `"off"` | `elide` starts Elide's Java language server (`elide lsp`) for the folder's `.java` files. Enable it only when no other Java language server serves the folder. |
 | `elide.android.composePreview.mcp.enabled` | `true` | Serve the Compose preview to AI agents over MCP (loopback HTTP, token-protected). See [Compose previews for AI agents](#compose-previews-for-ai-agents-mcp). |
 
 In a multi-root workspace each folder can set its own value of every setting except

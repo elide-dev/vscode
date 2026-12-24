@@ -1,11 +1,11 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { androidPlatformApiLevel, androidRClasses, androidRTask, explodedAndroidLibrary } from "./android.js";
+import { androidMergedManifest, androidPlatformApiLevel, androidRClasses, androidRTask, explodedAndroidLibrary } from "./android.js";
 import { DEFAULT_LIBRARIES_ROOT } from "./libraries.js";
 import { compareMavenVersions } from "./mavenVersion.js";
 import { normalizePath, sourceSelection } from "./sourceRoots.js";
-import { OUTPUT_DIR } from "./elide.js";
 import type { AndroidTargetModel, ModuleModel, ProjectModel } from "./model.js";
+import { outputRoot } from "./outputs.js";
 import { ANDROID_STAGE_DIR } from "./workspace.js";
 
 export interface ComposePreviewInputs {
@@ -106,8 +106,7 @@ export function composePreviewApplications(file: string, models: readonly Projec
 /** Resolve fresh outputs after composePreviewBuildTargets has completed, rather than caching prebuild directories. */
 export async function composePreviewInputs(model: ProjectModel, target: AndroidTargetModel, models: readonly ProjectModel[]): Promise<ComposePreviewInputs> {
   const modules = previewModules(model, target, models);
-  const stage = path.join(model.root, OUTPUT_DIR, ANDROID_STAGE_DIR, target.name);
-  const manifestFile = path.join(stage, "AndroidManifest.xml");
+  const manifestFile = androidMergedManifest(model.root, target.name);
   const manifest = await readFile(manifestFile, "utf8");
   const root = /<manifest\b((?:[^\"'<>]|\"[^\"]*\"|'[^']*')*)>/.exec(manifest.replace(/<!--[\s\S]*?-->/g, ""));
   const attributes = root?.[1]?.matchAll(/([^\s=]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')/g);
@@ -116,7 +115,7 @@ export async function composePreviewInputs(model: ProjectModel, target: AndroidT
     if (attribute[1] === "package") namespace = attribute[2] ?? attribute[3];
   }
   if (!namespace) throw new Error(`Merged Android manifest has no package: ${manifestFile}`);
-  const resourceApkPath = path.join(stage, "resources.apk");
+  const resourceApkPath = path.join(outputRoot(model.root, `android-link-${target.name}`), ANDROID_STAGE_DIR, target.name, "resources.apk");
   if (!(await stat(resourceApkPath)).isFile()) throw new Error(`Linked Android resources are not a file: ${resourceApkPath}`);
   const rClasses = androidRClasses(model.root, target.name);
   if (!(await stat(rClasses)).isDirectory()) throw new Error(`Compiled Android resource identifiers are not a directory: ${rClasses}`);
@@ -128,7 +127,7 @@ export async function composePreviewInputs(model: ProjectModel, target: AndroidT
     for (const language of ["kotlin", "java"]) {
       const name = `compile-${language}-${module.sourceSet}`;
       if (!module.compilationTargets!.some((task) => task === name || task === `${project.name}:${name}`)) continue;
-      const directory = path.join(project.root, OUTPUT_DIR, "jvm", "classes", module.sourceSet, language);
+      const directory = path.join(outputRoot(project.root, name), "jvm", "classes", module.sourceSet, language);
       if (await isDirectory(directory)) {
         projectClassPath.push(directory);
         sourceSelections[directory] = [...module.sourcePaths];

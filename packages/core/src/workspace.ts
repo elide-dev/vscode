@@ -2,6 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { MANIFEST_NAME, OUTPUT_DIR } from "./elide.js";
 import { effectiveType, type AndroidArtifact, type JarArtifact, type Manifest } from "./manifest.js";
+import { logicalOutputPath } from "./outputs.js";
 import { pklBlock, pklStrings } from "./pkl.js";
 import { isPathUnder, normalizePath } from "./sourceRoots.js";
 
@@ -33,10 +34,11 @@ export function projectName(manifest: Manifest, root: string): string {
  * `<root>/.dev/artifacts/…`, or an Android artifact's staged output under `<root>/.dev/android/…`, which is how a
  * sibling consumes an Android library. `undefined` for anything else, an exploded published `.aar` included: that
  * is a dependency the project resolved, not something its build produced. The innermost output directory wins: a
- * workspace root holding a member's checkout has its own `.dev` above the member's.
+ * workspace root holding a member's checkout has its own `.dev` above the member's. A tree of the output store is
+ * read as the `.dev` it stands for.
  */
 export function artifactProjectRoot(entry: string): string | undefined {
-  const normalized = normalizePath(path.resolve(entry));
+  const normalized = logicalOutputPath(normalizePath(path.resolve(entry)));
   let deepest = -1;
   for (const dir of [ARTIFACTS_DIR, ANDROID_STAGE_DIR]) {
     const prefix = `/${OUTPUT_DIR}/${dir}/`;
@@ -193,7 +195,7 @@ export class ArtifactIndex {
    * which is all either entry carries about it.
    */
   resolve(entry: string): ArtifactOutput | undefined {
-    const normalized = normalizePath(path.resolve(entry));
+    const normalized = logicalOutputPath(normalizePath(path.resolve(entry)));
     const match = this.dirs.find(({ dir }) => isPathUnder(normalized, dir));
     if (!match) return undefined;
     const parts = normalized.slice(match.dir.length + 1).split("/");

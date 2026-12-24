@@ -68,7 +68,7 @@ test("task progress isolates concurrent runs, reruns, cancellation, and unrelate
       {type:"end",exitCode:7,durationMs:20,aborted:false},
     ].map(value=>JSON.stringify(value)+"\\n").join(""));
     await finished;
-    assert.deepEqual(failures,[{exitCode:7,failure:{errors:1,error:"Compiler rejected app"}}]);
+    assert.deepEqual(failures,[{exitCode:7,failure:{errors:1,error:"Compiler rejected app"},stderr:"error: Compiler rejected app\\n✗ Compile app (15ms)\\n"}]);
     assert.equal(roots[1].children[0].children[0].state,"failed");
     ends.forEach(fn => fn({execution:taskB}));
     const rerun = await client(103);

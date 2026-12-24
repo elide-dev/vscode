@@ -366,9 +366,12 @@ export class ElideTestController implements vscode.Disposable {
 
     const pattern = group.wholeProject ? undefined : jvmTestNamePattern(group.targets);
     const coverage = request.profile?.kind === vscode.TestRunProfileKind.Coverage;
-    // `elide.flags` and `elide.test.options` apply here too, except for the reporter: this run parses TAP.
-    const invocation = mergeElideInvocationOptions(configuredInvocation(settings, "test"), {
-      options: { ...(pattern ? { "test-name-pattern": pattern } : {}), reporter: "tap", ...(coverage ? { coverage: true } : {}) },
+    // `elide.flags` and `elide.test.options` apply here too, except for the reporter: this run parses TAP. Unless the
+    // settings choose reports, the run writes the ones a failure can be replayed from (Elide: Replay Test Failure).
+    const configured = configuredInvocation(settings, "test");
+    const chosen = configured.options && ("report" in configured.options || "no-report" in configured.options);
+    const invocation = mergeElideInvocationOptions(configured, {
+      options: { ...(pattern ? { "test-name-pattern": pattern } : {}), reporter: "tap", ...(chosen ? {} : { report: "html,junit,json" }), ...(coverage ? { coverage: true } : {}) },
       ...(coverageFile ? { env: { ELIDE_COVERAGE_REPORT: coverageFile } } : {}),
     });
     const argv = elideInvocationArgs("test", invocation);

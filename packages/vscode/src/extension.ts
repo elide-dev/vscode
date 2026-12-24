@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { MANIFEST_NAME, WORKSPACE_JSON, isLockfileName, nativeImageBinary, type ElideCommand } from "@elide/ide-core";
+import { MANIFEST_NAME, WORKSPACE_JSON, forgetCapabilities, isLockfileName, nativeImageBinary, splitArgs, type ElideCommand, type ElideCommandInfo } from "@elide/ide-core";
 import * as vscode from "vscode";
 import { ACTIVITY_VIEW_ID, type ElideActivityApi } from "./activity.js";
 import {
@@ -24,6 +24,12 @@ import { registerAndroidDatabase } from "./androidDatabase.js";
 import { registerAndroidLogcat } from "./androidLogcat.js";
 import { registerAndroidReadiness } from "./androidReadiness.js";
 import { registerAndroidWireless } from "./androidWireless.js";
+import { registerCheck } from "./check.js";
+import { registerFlags } from "./flags.js";
+import { registerJavaLsp } from "./javaLsp.js";
+import { registerProjectMcp } from "./projectMcp.js";
+import { GUEST_DEBUG_TYPE, GUEST_EXTENSIONS, registerGuestDebug } from "./guestDebug.js";
+import { registerReplay } from "./replay.js";
 import { ElideCodeLensProvider } from "./codelens.js";
 import { registerBuildExtensionLinks } from "./buildExtensions.js";
 import { registerWorkspaceMemberNavigation } from "./workspaceMembers.js";
@@ -53,6 +59,7 @@ export interface ElideExtensionApi {
 }
 
 const DEBOUNCE_MS = 1_000;
+const TREE_DEBOUNCE_MS = 500;
 
 export async function activate(context: vscode.ExtensionContext): Promise<ElideExtensionApi> {
   const ui = new ElideUi();
@@ -63,6 +70,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<ElideE
   const composePreview = registerComposePreview(workspace, ui, context);
   const agentPreviews = new ComposeAgentPreviews(workspace, ui, composePreview.agentHost);
   const composePreviewMcp = registerComposePreviewMcp(context, agentPreviews, ui, String(context.extension.packageJSON.version));
+  registerCheck(context, workspace);
+  registerReplay(context, workspace);
+  registerFlags(context, workspace);
+  registerGuestDebug(context, workspace);
+  registerProjectMcp(context, workspace);
+  registerJavaLsp(context, workspace);
   const deployments = new AndroidDeploymentController(workspace, context.workspaceState);
   context.subscriptions.push(
     composePreview.disposable,
@@ -272,6 +285,39 @@ function registerWatchers(context: vscode.ExtensionContext, workspace: ElideWork
   lockfiles.onDidChange(onLock);
   lockfiles.onDidCreate(onLock);
 
+  // A build outside a sync (a terminal's `elide build`) seals new task trees: a model pointing into the old ones
+  // resolves stale `R` and generated sources until it syncs, which it does unprompted.
+  const trees = vscode.workspace.createFileSystemWatcher("**/.dev/out/*/latest.tree");
+  const onTree = (uri: vscode.Uri) => {
+    const folder = workspace.locate(uri)?.folder;
+    if (!folder) return;
+    clearTimeout(timers.get(`trees:${folder.uri}`));
+    timers.set(`trees:${folder.uri}`, setTimeout(() => {
+      timers.delete(`trees:${folder.uri}`);
+      if (!workspace.outputsMoved(folder)) return;
+      ui.log(`build outputs moved: ${folder.name}`);
+      void workspace.syncFolder(folder, "outputs");
+    }, TREE_DEBOUNCE_MS));
+  };
+  trees.onDidChange(onTree);
+  trees.onDidCreate(onTree);
+  trees.onDidDelete(onTree);
+
+  // A pin (`.elideversion`) or the Elide settings beside it choose which release answers for the projects below.
+  const pins = vscode.workspace.createFileSystemWatcher("**/{.elideversion,.config/elide.toml}");
+  const onPin = (uri: vscode.Uri) => {
+    const located = workspace.locate(uri);
+    if (!located) return;
+    const { folder, fsPath } = located;
+    forgetCapabilities(path.basename(fsPath) === ".elideversion" ? path.dirname(fsPath) : path.dirname(path.dirname(fsPath)));
+    if (workspace.projectsIn(folder).length === 0) return;
+    workspace.markStale(folder);
+    ui.log(`${path.basename(uri.fsPath)} changed: ${uri.fsPath}`);
+  };
+  pins.onDidChange(onPin);
+  pins.onDidCreate(onPin);
+  pins.onDidDelete(onPin);
+
   // Local modules the manifests read, e.g. a shared `versions.pkl`: one watcher per file, wherever it lives.
   const moduleWatchers = new Map<string, vscode.FileSystemWatcher>();
   const watchModules = () => {
@@ -298,6 +344,8 @@ function registerWatchers(context: vscode.ExtensionContext, workspace: ElideWork
   context.subscriptions.push(
     manifests,
     lockfiles,
+    trees,
+    pins,
     workspace.onDidChangeModules(watchModules),
     { dispose: () => moduleWatchers.forEach((w) => w.dispose()) },
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -437,6 +485,12 @@ const MENU_ACTIONS: { label: string; description: string; command: string; andro
   { label: "$(preview) Open Compose Preview", description: "Render composables locally, without a device", command: "elide.androidComposePreview", android: true },
   { label: "$(output) Show Android Logcat", description: "Application logs and stack traces", command: "elide.androidLogcat", android: true },
   { label: "$(database) Explore Android Databases", description: "The connected app's Room / SQLite data", command: "elide.androidDatabase", android: true },
+  { label: "$(checklist) Check Project", description: "Format, lint and type findings of `elide check`, as diagnostics", command: "elide.check" },
+  { label: "$(link-external) Open Latest Report", description: "The newest build, test or check report, in the browser", command: "elide.openReport" },
+  { label: "$(debug-rerun) Replay Test Failure…", description: "Run a failed test of the latest run again, from its recording", command: "elide.replayTestFailure" },
+  { label: "$(settings) Set Feature Flag…", description: "elide flags set, for the project or as a local override", command: "elide.flagsSet" },
+  { label: "$(list-flat) List Feature Flags", description: "elide flags list", command: "elide.flagsList" },
+  { label: "$(symbol-interface) Sync Editor Types", description: "elide types sync: TypeScript and Python types in .dev/types", command: "elide.typesSync" },
   { label: "$(beaker) Run All Tests", description: "Run every test in the Testing view", command: "testing.runAll" },
   { label: "$(file-code) Open elide.pkl", description: "Project manifest", command: "elide.openManifest" },
   { label: "$(json) Open Generated Kotlin LSP Workspace", description: WORKSPACE_JSON, command: "elide.openWorkspaceJson" },
@@ -472,18 +526,24 @@ async function showMenu(workspace: ElideWorkspace): Promise<void> {
 }
 
 /**
- * Every command the projects offer: build, test and install each, run each entrypoint, and — on the deployment
- * target — run, debug or test each APK, as far as Elide lists a device target for it.
+ * Every command the projects offer: build, test, check and install each, run each entrypoint, on the deployment
+ * target run, debug or test each APK, as far as Elide lists a device target for it, and then every other command the
+ * installed Elide reports, which asks for its arguments.
  */
 async function runTaskCommand(workspace: ElideWorkspace): Promise<void> {
   const items: (vscode.QuickPickItem & { run: () => Thenable<unknown> })[] = [];
-  for (const project of workspace.projects) {
+  const reported = await Promise.all(workspace.projects.map((project) => workspace.capabilities(project).then((c) => c.commands, () => ({}))));
+  for (const [index, project] of workspace.projects.entries()) {
     const rel = path.relative(project.folder.uri.fsPath, project.root);
     const desc = rel ? rel : project.folder.name;
-    const add = (command: ElideCommand, args: string[] = [], label = [command, ...args].join(" ")) =>
+    const listed = new Set<string>();
+    const add = (command: ElideCommand, args: string[] = [], label = [command, ...args].join(" ")) => {
+      listed.add(command);
       items.push({ label: `elide ${label}`, description: desc, run: () => executeElideTask(workspace, project, command, { args }) });
+    };
     add("build");
     add("test");
+    add("check");
     add("install");
     for (const ep of project.model?.entrypoints ?? []) add("run", entrypointArgs(ep), entrypointLabel(ep));
     for (const apk of androidApks(project)) {
@@ -494,6 +554,10 @@ async function runTaskCommand(workspace: ElideWorkspace): Promise<void> {
       if (apk.device?.debuggable) android(`$(debug-alt) Debug Android app ${apk.name}`, "elide.androidDebug");
       if (apk.device?.instrumented) android(`$(beaker) Run instrumented tests of ${apk.name}`, "elide.androidTest");
     }
+    for (const [name, info] of Object.entries(reported[index]!)) {
+      if (info.advanced || listed.has(name)) continue;
+      items.push({ label: `elide ${name}…`, description: desc, run: () => runReportedCommand(workspace, project, name, info) });
+    }
   }
   if (items.length === 0) {
     void vscode.window.showInformationMessage("Elide: no Elide projects found; run 'Elide: Sync Project(s)' first.");
@@ -501,6 +565,20 @@ async function runTaskCommand(workspace: ElideWorkspace): Promise<void> {
   }
   const pick = await vscode.window.showQuickPick(items, { placeHolder: "Elide command to run" });
   if (pick) await pick.run();
+}
+
+/** `elide <name> [<subcommand>] <arguments>`, asking for the subcommand when it has some, then for the arguments. */
+async function runReportedCommand(workspace: ElideWorkspace, project: ElideProject, name: string, info: ElideCommandInfo): Promise<void> {
+  const sub: string[] = [];
+  const nested = Object.keys(info.commands ?? {});
+  if (nested.length > 0) {
+    const pick = await vscode.window.showQuickPick(nested.map((label) => ({ label })), { placeHolder: `elide ${name}: subcommand` });
+    if (!pick) return;
+    sub.push(pick.label);
+  }
+  const input = await vscode.window.showInputBox({ title: `elide ${[name, ...sub].join(" ")}`, prompt: "Arguments", placeHolder: "--option value …" });
+  if (input === undefined) return;
+  await executeElideTask(workspace, project, name, { args: [...sub, ...splitArgs(input)] });
 }
 
 /** What an `elide.run`/`elide.debug`/`elide.build`/`elide.runArtifact`/`elide.debugArtifact`/`elide.executeTask` invocation points at. */
@@ -512,8 +590,6 @@ interface CommandTarget {
   outputName?: string;
 }
 
-const TASK_COMMANDS: Record<string, ElideCommand> = { build: "build", run: "run", test: "test", install: "install" };
-
 /**
  * Normalize a command argument: code lenses and menu items pass their own objects, but all of them carry the
  * project root and, where it applies, the argument vector and the Elide subcommand.
@@ -522,7 +598,7 @@ function toTarget(value: unknown): CommandTarget | undefined {
   if (typeof value !== "object" || value === null || !("root" in value) || typeof value.root !== "string") return undefined;
   const rawArgs = "args" in value ? value.args : undefined;
   const args = Array.isArray(rawArgs) ? rawArgs.filter((a): a is string => typeof a === "string") : [];
-  const command = "command" in value && typeof value.command === "string" ? TASK_COMMANDS[value.command] : undefined;
+  const command = "command" in value && typeof value.command === "string" && value.command ? value.command : undefined;
   const outputName = "outputName" in value && typeof value.outputName === "string" ? value.outputName : undefined;
   return { root: value.root, args, ...(command ? { command } : {}), ...(outputName ? { outputName } : {}) };
 }
@@ -587,6 +663,14 @@ async function debugEntrypoint(workspace: ElideWorkspace, value: unknown): Promi
   if (!project) return;
   const rel = path.relative(project.folder.uri.fsPath, project.root);
   const command = target.command === "build" || target.command === "test" ? target.command : "run";
+  // A JavaScript, TypeScript or Python entrypoint debugs with Elide's own adapter, not a JVM debugger.
+  if (command === "run" && target.args[0] && GUEST_EXTENSIONS.has(path.extname(target.args[0]))) {
+    await vscode.debug.startDebugging(project.folder, {
+      type: GUEST_DEBUG_TYPE, request: "launch", name: `Elide: Debug ${path.basename(target.args[0])}`,
+      program: path.resolve(project.root, target.args[0]), cwd: project.root,
+    });
+    return;
+  }
   // Build targets name themselves in the session, since a project has several; `run` and `test` have one each.
   const label = { run: "Run", test: "Test", build: `Build ${target.args.join(" ")}`.trim() }[command];
   await vscode.debug.startDebugging(project.folder, {

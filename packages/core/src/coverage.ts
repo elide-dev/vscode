@@ -33,11 +33,8 @@ export interface CoverageReports {
   jacocoExec: string[];
 }
 
-/**
- * Directories under a project's `.dev` holding coverage: Elide 1.6 writes every engine's reports under
- * `reports/coverage/<engine>/`, while 1.5 wrote JVM coverage under `artifacts/coverage/jvm/`.
- */
-const COVERAGE_DIRS = [path.join("reports", "coverage"), path.join("artifacts", "coverage")];
+/** Directories under a project's `.dev` holding coverage: every engine's reports go under `reports/coverage/<engine>/`. */
+const COVERAGE_DIRS = [path.join("reports", "coverage")];
 const LCOV_NAME = "lcov.info";
 const JACOCO_DOCTYPE = "-//JACOCO//DTD Report";
 

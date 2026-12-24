@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { composePreviewAnnotations, composePreviewApplications, composePreviewBuildTargets, composePreviewInputs, decodeManifest, packagedSourceSets, type AndroidTargetModel, type ModuleModel, type ProjectModel } from "../src/index.js";
+import { taskDirName, composePreviewAnnotations, composePreviewApplications, composePreviewBuildTargets, composePreviewInputs, decodeManifest, packagedSourceSets, type AndroidTargetModel, type ModuleModel, type ProjectModel } from "../src/index.js";
 
 const directories: string[] = [];
 afterAll(() => { for (const directory of directories) rmSync(directory, { recursive: true, force: true }); });
@@ -127,6 +127,26 @@ describe("host Compose preview inputs", () => {
     // Resolving again after a compile sees the newly created language output, not a prebuild snapshot.
     app.modules[0]!.compilationTargets!.push("app:compile-java-screen");
     expect((await composePreviewInputs(app, target, models)).projectClassPath).toContain(staleJava);
+  });
+
+  test("each stage and class directory is read from its task's latest tree", async () => {
+    const { app, target, models } = fixture();
+    const tree = (task: string, id: string) => {
+      const dir = path.join(app.root, ".dev/out", taskDirName(task));
+      mkdirSync(path.join(dir, "trees", id), { recursive: true });
+      writeFileSync(path.join(dir, "latest.tree"), `${id}\n`);
+      return path.join(dir, "trees", id);
+    };
+    const manifest = path.join(tree("android-manifest-demo", "t000000000000000000000001"), "android/demo/AndroidManifest.xml");
+    const linked = path.join(tree("android-link-demo", "t000000000000000000000002"), "android/demo/resources.apk");
+    const rClasses = path.join(tree("android-r-demo", "t000000000000000000000003"), "android/demo/r-classes");
+    const kotlin = path.join(tree("compile-kotlin-screen", "t000000000000000000000004"), "jvm/classes/screen/kotlin");
+    for (const directory of [path.dirname(manifest), path.dirname(linked), rClasses, kotlin]) mkdirSync(directory, { recursive: true });
+    writeFileSync(manifest, '<manifest package="tree.application"/>');
+    writeFileSync(linked, "resources fixture");
+    const inputs = await composePreviewInputs(app, target, models);
+    expect([inputs.namespace, inputs.resourceApkPath, inputs.projectClassPath]).toEqual(["tree.application", linked, [kotlin]]);
+    expect(inputs.classPath[0]).toBe(rClasses);
   });
 
   test("absent optional language outputs are not advertised", async () => {

@@ -1,6 +1,6 @@
 amends "elide:project.pkl"
-import "elide:Jvm.pkl" as Jvm
-import "elide:Sources.pkl" as Sources
+import "elide:jvm.pkl" as Jvm
+import "elide:sources.pkl" as Sources
 
 name = "model"
 description = "Log record types shared by every other project"
@@ -14,12 +14,8 @@ sources {
 }
 
 dependencies {
-  maven {
-    packages {
-      // No version: the workspace root pins Guava at 33.4.8-jre.
-      "com.google.guava:guava"
-    }
-  }
+  // No version: the workspace root pins Guava at 33.4.8-jre.
+  "maven:com.google.guava:guava"
 }
 
 artifacts {

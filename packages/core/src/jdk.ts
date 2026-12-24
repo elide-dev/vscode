@@ -14,6 +14,8 @@ export interface Jdk {
 export interface ResolveJdkOptions {
   /** Explicit JDK home; wins over every other source. */
   override?: string;
+  /** The JDK the project's toolchain runs (`elide toolchain list`), next after {@link override}. */
+  toolchain?: string;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   exists?: (p: string) => boolean;
@@ -117,8 +119,8 @@ async function versionOf(home: string, manifest: Manifest, opts: Required<Pick<R
   const output = await opts.javaVersionOutput(home);
   const fromJava = output ? /(\d+)(?:\.\d+)*/.exec(output)?.[0] : undefined;
   if (fromJava) return fromJava;
-  const engine = manifest.toolchain.engines.java;
-  if (engine) return engine;
+  const pinned = manifest.toolchain.java;
+  if (pinned) return pinned;
   const requested = requestedJavaMajor(manifest);
   return requested !== undefined ? String(requested) : "unknown";
 }
@@ -126,7 +128,7 @@ async function versionOf(home: string, manifest: Manifest, opts: Required<Pick<R
 /**
  * Pick the JDK the Kotlin LSP should resolve symbols against.
  *
- * Order: explicit override → `jvm.javaHome` → the Elide distribution (only if it carries a `release` file, see
+ * Order: explicit override → the project toolchain's JDK → `jvm.javaHome` → the Elide distribution (only if it carries a `release` file, see
  * {@link looksLikeJdk}) → `$JAVA_HOME` → installed JDKs (exact match on the requested major, else the highest).
  *
  * The home is returned with its symlinks resolved. SDKMAN's `$JAVA_HOME` is `candidates/java/current`, a link that
@@ -143,7 +145,7 @@ export async function resolveJdk(manifest: Manifest, dist: ElideDistribution, op
   const versionOpts = { readText, javaVersionOutput };
 
   const realpath = opts.realpath ?? defaultRealpath;
-  const direct = [opts.override, manifest.jvm?.javaHome, dist.home, env.JAVA_HOME].filter(
+  const direct = [opts.override, opts.toolchain, manifest.jvm?.javaHome, dist.home, env.JAVA_HOME].filter(
     (h): h is string => typeof h === "string" && h.length > 0,
   );
   for (const home of direct) {

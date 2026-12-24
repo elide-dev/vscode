@@ -203,9 +203,9 @@ export async function runWorkspaceScenario(): Promise<void> {
   //    model, and `cli`'s through report's JAR.
   const reportManifest = path.join(member("report"), "elide.pkl");
   const manifest = readFileSync(reportManifest, "utf8");
-  const pinned = `"org.apache.commons:commons-lang3"`;
+  const pinned = `"maven:org.apache.commons:commons-lang3"`;
   assert.ok(manifest.includes(pinned), "report declares commons-lang3");
-  writeFileSync(reportManifest, manifest.replace(pinned, `${pinned}\n      "com.google.code.gson:gson:2.11.0"`));
+  writeFileSync(reportManifest, manifest.replace(pinned, `${pinned}\n  "maven:com.google.code.gson:gson:2.11.0"`));
   log("edited report/elide.pkl; waiting for resync with gson");
   const withGson = await waitFor("gson in workspace.json", () => {
     const json = readWorkspace();
