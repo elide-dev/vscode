@@ -1,4 +1,6 @@
 export * from "./errors.js";
+export * from "./capabilities.js";
+export * from "./environment.js";
 export {
   DEPENDENCIES_DIR,
   ElideCli,
@@ -7,6 +9,7 @@ export {
   OUTPUT_DIR,
   defaultHomeCandidates,
   distributionAt,
+  forgetCapabilities,
   importedModules,
   isLockfileCurrent,
   isLockfileName,
@@ -50,8 +53,10 @@ export * from "./kotlinLsp.js";
 export * from "./komodoLsp.js";
 export * from "./kotlinSetup.js";
 export * from "./workspace.js";
+export * from "./outputs.js";
 export * from "./timeline.js";
 export * from "./buildOutput.js";
 export * from "./commandTimeline.js";
 export * from "./androidDatabase.js";
 export * from "./androidWireless.js";
+export * from "./reports.js";

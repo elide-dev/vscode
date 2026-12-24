@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as yauzl from "yauzl";
-import { parseElideOutputLine, sourceSelection, type SourceSelection } from "@elide/ide-core";
+import { logicalOutputPath, normalizePath, parseElideOutputLine, physicalOutputMarker, sourceSelection, type SourceSelection } from "@elide/ide-core";
 import type { ComposeRenderInputs } from "./composeRender.js";
 import { ComposeWorker } from "./composeWorker.js";
 import { ComposeProcessing, StaleBuildRecordError, kotlinToolchain, toolchainOptions, type KotlinToolchainRecord } from "./composeProcessing.js";
@@ -274,15 +274,21 @@ export class ComposeCompiler {
     const mirrors = path.join(path.dirname(directory), "mirror");
     const units: Unit[] = [];
     const originals = [...new Set(inputs.projectClassPath)].map((entry) => path.resolve(cwd, entry));
-    // Records name canonical paths; outputs are `<project>/.dev/jvm/classes/<source set>/<language>`.
-    const paths = await WorkspacePaths.of([cwd, ...originals.map((original) => path.resolve(original, "../../../../.."))]);
+    // Records name canonical paths; outputs are `<project>/.dev/jvm/classes/<source set>/<language>`, in the tree of
+    // their compile task's output store (`.dev/out/<task>/trees/<id>/jvm/…`), beside the compiler's record.
+    const outputProject = (original: string) => {
+      const normalized = normalizePath(original);
+      const at = physicalOutputMarker(normalized, "jvm/classes/");
+      return at ? path.resolve(normalized.slice(0, at.start)) : undefined;
+    };
+    const paths = await WorkspacePaths.of([cwd, ...originals.flatMap((original) => outputProject(original) ?? [])]);
     for (const original of originals) {
       const language = path.basename(original);
       const parent = path.dirname(original);
       const sourceSet = path.basename(parent);
-      const classes = path.dirname(parent);
-      const dev = path.dirname(path.dirname(classes));
-      if ((language !== "kotlin" && language !== "java") || path.basename(classes) !== "classes" || path.basename(path.dirname(classes)) !== "jvm" || path.basename(dev) !== ".dev") {
+      const project = outputProject(original);
+      if ((language !== "kotlin" && language !== "java") || !project
+        || logicalOutputPath(normalizePath(original)) !== `${normalizePath(project)}/.dev/jvm/classes/${sourceSet}/${language}`) {
         throw new Error(`Compose preview cannot identify the compiler for project output ${original}. Rebuild and sync the Elide project.`);
       }
       const tool = language === "kotlin" ? "kotlinc" : "javac";
@@ -307,7 +313,6 @@ export class ComposeCompiler {
         });
         if (!configured) args.push("-P", `${sourceInformation}true`);
       }
-      const project = path.dirname(dev);
       await verifyDestination(record, args, project, original);
       const explicit = new Set(args.filter((arg) => !arg.startsWith("-") && sourceExtension.test(arg)).map((arg) => path.resolve(project, arg)));
       if (!explicit.size) throw new Error(`Compose preview found no source files in ${record}. Rebuild the Elide project.`);
@@ -362,12 +367,13 @@ export class ComposeCompiler {
       ...inputs.classPath.map((entry) => path.resolve(cwd, entry)),
       ...units.flatMap((unit) => pathArguments(unit.args).map((entry) => path.resolve(unit.project, entry))),
     ]);
-    // Android dependencies use .dev/android/<artifact>/classes.jar, and JVM artifacts use
+    // Android dependencies use .dev/android/<artifact>/classes.jar (in the tree of its task), and JVM artifacts use
     // .dev/artifacts/jar/<artifact>/*.jar, even when discovery already names their class dirs.
     for (const archive of candidates) {
       if (!archive.endsWith(".jar")) continue;
+      const logical = path.resolve(logicalOutputPath(normalizePath(archive)));
       const owners = units.filter((unit) => {
-        const relative = path.relative(path.join(unit.project, ".dev"), archive).split(path.sep);
+        const relative = path.relative(path.join(unit.project, ".dev"), logical).split(path.sep);
         return (relative[0] === "android" && relative.length === 3 && relative[2] === "classes.jar")
           || (relative[0] === "artifacts" && relative[1] === "jar");
       });

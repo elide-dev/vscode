@@ -23,6 +23,12 @@ extensions {
     }
   });
 
+  test("a `file:` source links its path", () => {
+    const text = `extensions {\n  "file:tools/javascript.mjs"\n  new { from = "file:tools/tasks.ts" }\n  "file:"\n}`;
+    expect(paths(text)).toEqual(["tools/javascript.mjs", "tools/tasks.ts"]);
+    for (const entry of parseManifestBuildExtensions(text)) expect(text.slice(entry.start, entry.end)).toBe(entry.path);
+  });
+
   test("only the top-level listing and the entry's direct from property count", () => {
     const text = `other { extensions { "nested.ts" } }
 // extensions { "comment.ts" }

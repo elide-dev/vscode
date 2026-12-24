@@ -134,9 +134,9 @@ async function pickSignedArtifact(project: ElideProject, named: string | undefin
  * a copy on the device signed with another key (see {@link androidFailureActions}).
  */
 export async function executeAndroidTask(workspace: ElideWorkspace, ui: ElideUi, project: ElideProject, invocation: ElideInvocationOptions, reinstall?: (application: string) => Promise<void>): Promise<vscode.TaskExecution> {
-  return await executeReportedElideTask(workspace, project, "build", invocation, ({ name, exitCode, failure, reveal }) =>
+  return await executeReportedElideTask(workspace, project, "build", invocation, ({ name, exitCode, failure, reveal, report }) =>
     showElideFailure(ui, failure, `${name} failed${exitCode === undefined ? "" : ` (exit ${exitCode})`}.`, reveal,
-      androidFailureActions([project, ...workspace.projects], failure, reinstall)));
+      androidFailureActions([project, ...workspace.projects], failure, reinstall), report));
 }
 
 /** Whether `elide build <args>` builds something Android: an artifact of the project's `android` block, or an `android-*` target. */

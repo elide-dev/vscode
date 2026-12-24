@@ -1,18 +1,14 @@
 {
     "name": "parser",
     "description": "Reads access-log text into model records",
-    "dependencies": {
-        "maven": {
-            "packages": [
-                {
-                    "@type": "elide.jvm.MavenPackageDependency.OfProjectArtifact",
-                    "value": {
-                        "project": "model"
-                    }
-                }
-            ]
+    "dependencies": [
+        {
+            "@type": "elide.dependencies.DependencyEntry.OfProjectArtifact",
+            "value": {
+                "project": "model"
+            }
         }
-    },
+    ],
     "sources": {
         "main": {
             "@type": "elide.sources.SourceSetSpec",

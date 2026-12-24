@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { androidPlatformApiLevel, androidRClassesArtifact, explodedAndroidLibrary } from "./android.js";
+import { logicalOutputPath } from "./outputs.js";
 import { normalizePath } from "./sourceRoots.js";
 
 export const DEFAULT_LIBRARIES_ROOT = ".dev/dependencies/m2/";
@@ -27,7 +28,7 @@ export interface LibraryModel {
  * The repository marker is located anywhere in the entry (the CLI prints absolute paths).
  */
 export function parseLibraryName(entry: string, librariesRoot: string = DEFAULT_LIBRARIES_ROOT): string {
-  const normalized = normalizePath(entry);
+  const normalized = logicalOutputPath(normalizePath(entry));
   const markers = [...new Set([librariesRoot.replace(/\\/g, "/").replace(/\/?$/, "/"), DEFAULT_LIBRARIES_ROOT])];
   let local: string | undefined;
   for (const marker of markers) {

@@ -16,6 +16,8 @@ export class ElideUi implements vscode.Disposable {
   private kind: StatusKind = "none";
   private detail: string | undefined;
   private projectLabel: string | undefined;
+  /** Elide releases answering for the window's root projects, as their last syncs reported. */
+  private elideVersions: readonly string[] = [];
   /** Syncs in flight, whose current step the status bar shows. */
   private readonly syncs = new Set<TimelineNode>();
   /** The sync that finished last, whose breakdown the tooltip shows. */
@@ -54,6 +56,13 @@ export class ElideUi implements vscode.Disposable {
   setProjectLabel(label: string | undefined): void {
     if (label === this.projectLabel) return;
     this.projectLabel = label;
+    this.render();
+  }
+
+  /** The Elide releases the root projects synced with, which the tooltip names. */
+  setElideVersions(versions: readonly string[]): void {
+    if (versions.join() === this.elideVersions.join()) return;
+    this.elideVersions = versions;
     this.render();
   }
 
@@ -108,6 +117,7 @@ export class ElideUi implements vscode.Disposable {
     tip.isTrusted = { enabledCommands: ["elide.showActivity", "elide.openActivityLog", "elide.showMenu"] };
     const sync = running ?? this.lastSync;
     if (state) tip.appendText(state);
+    if (!running && this.elideVersions.length > 0) tip.appendText(`${state ? "\n\n" : ""}Elide ${this.elideVersions.join(", ")}`);
     if (sync) {
       if (state) tip.appendMarkdown("\n\n---\n\n");
       tip.appendText(running ? `${sync.label}: running for ${formatDuration(sync.durationMs)}` : `Last ${sync.label.toLowerCase()}: ${sync.state} in ${formatDuration(sync.durationMs)}`);

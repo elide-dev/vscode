@@ -1,16 +1,16 @@
 amends "elide:project.pkl"
 
-import "elide:Extensions.pkl" as Extensions
+import "elide:extensions.pkl" as Extensions
 
 name = "build-extension-sample"
 version = "1.0.0"
 
 extensions {
   new {
-    from = "tools/tasks.ts"
+    from = "file:tools/tasks.ts"
     config { greeting = "Hello" }
   }
-  "tools/javascript.mjs"
+  "file:tools/javascript.mjs"
 }
 
 artifacts {

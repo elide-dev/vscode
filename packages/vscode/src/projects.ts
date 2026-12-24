@@ -5,11 +5,12 @@ import path from "node:path";
 import {
   ElideCli,
   ElideCommandFailedError,
+  ElideEnvironmentError,
   ElideNotFoundError,
   InvalidElideHomeError,
   MANIFEST_NAME,
-  MIN_ELIDE_VERSION,
   ManifestParseError,
+  UnsupportedElideVersionError,
   WORKSPACE_JSON,
   buildProjectModels,
   findEnclosingWorkspace,
@@ -23,9 +24,10 @@ import {
   parseManifestError,
   resolveElideDistribution,
   timelineBreakdown,
+  treeWatchSet,
   writeKotlinLspWorkspace,
   type BuildModelOptions,
-  type ElideDistribution,
+  type ElideCapabilities,
   type ManifestError,
   type ManifestErrorLocation,
   type ProjectModel,
@@ -34,6 +36,7 @@ import {
 } from "@elide/ide-core";
 import * as vscode from "vscode";
 import { importsWorkspaceJson, readConfig } from "./config.js";
+import { showEnvironmentFailure } from "./environment.js";
 import { addGitExclude, gitExcludeCandidate } from "./gitExclude.js";
 import { KotlinLspEnvironment, KotlinSetupPendingError, awaitKotlinDebuggerAnalysis, jetBrainsComposeCompilerPlugin, jetBrainsServerDirectory, notifyKotlinSetupPending, reloadKotlinLsp } from "./jetbrains.js";
 import { KomodoLanguageServer, type KomodoDebugLaunch, type KomodoPreviewSession, type KomodoPreviews, type KomodoSettings } from "./komodoLsp.js";
@@ -81,9 +84,11 @@ interface FolderState {
   lastError?: string;
   /** Whether the last failed sync found no usable Elide distribution, which a new `elide.home` may provide. */
   elideMissing: boolean;
+  /** The task trees the last successful sync's models point into ({@link treeWatchSet}); see {@link outputsMoved}. */
+  trees?: Map<string, string>;
 }
 
-export type SyncReason = "startup" | "manual" | "manifest-change" | "project-added" | "project-removed";
+export type SyncReason = "startup" | "manual" | "manifest-change" | "project-added" | "project-removed" | "outputs";
 
 const DISCOVERY_EXCLUDE = "{**/.dev/**,**/node_modules/**}";
 const CHANGE_GRACE_MS = 3_000;
@@ -112,10 +117,7 @@ const COMPETING_BUILD_FILES = [
   "WORKSPACE",
   "WORKSPACE.bazel",
 ];
-const MIN_VERSION_DISPLAY = `${MIN_ELIDE_VERSION.major}.${MIN_ELIDE_VERSION.minor}.${MIN_ELIDE_VERSION.patch}`;
 const INSTALL_DOCS = "https://docs.elide.dev/installation";
-/** Distribution homes already reported as too old, so the warning is shown once per window. */
-const warnedVersions = new Set<string>();
 /** Workspace roots already offered for a folder, so the prompt is shown once per window. */
 const offeredRoots = new Set<string>();
 /** Folders whose `workspace.json` exclusion was offered in this window; a dismissed offer returns in the next. */
@@ -146,7 +148,7 @@ export class ElideWorkspace implements vscode.Disposable {
   private taskProgressInstance: ElideTaskProgress | undefined;
 
   constructor(
-    private readonly ui: ElideUi,
+    readonly ui: ElideUi,
     private readonly state: vscode.Memento,
     /** `media/kotlin-lsp`: sources of the plugin loaded into the Kotlin LSP. */
     private readonly kotlinLspPluginSources: string,
@@ -509,6 +511,14 @@ export class ElideWorkspace implements vscode.Disposable {
     void this.refreshModules();
   }
 
+  /**
+   * What the Elide that answers for `project` reports about itself (`elide info --json`), kept per project root until
+   * a pin changes ({@link forgetCapabilities}).
+   */
+  capabilities(project: Pick<ElideProject, "root" | "folder">): Promise<ElideCapabilities> {
+    return new ElideCli(resolveElideDistribution({ explicitHome: readConfig(project.folder).home }), project.root).capabilities();
+  }
+
   /** Mark `folder` out of date after a change to what its projects resolve from; see {@link FolderState.staleMarks}. */
   markStale(folder: vscode.WorkspaceFolder): void {
     if (!this.isOpen(folder)) return;
@@ -516,6 +526,18 @@ export class ElideWorkspace implements vscode.Disposable {
     state.stale = true;
     state.staleMarks++;
     this.refreshStatus();
+  }
+
+  /**
+   * Whether a build since the last successful sync of `folder` moved what its models point into: the latest tree of
+   * an Android task, or of a compile task generating sources (`elide build` in a terminal, say). Never while a sync
+   * runs or shortly after one, whose own builds (also those of a cancelled or failed sync) must not restart it.
+   */
+  outputsMoved(folder: vscode.WorkspaceFolder): boolean {
+    const state = this.folders.get(folder.uri.toString());
+    if (!state?.trees || this.isSelfInflicted(folder)) return false;
+    const now = treeWatchSet([...state.projects.keys()]);
+    return now.size !== state.trees.size || [...now].some(([file, id]) => state.trees!.get(file) !== id);
   }
 
   isStale(folder: vscode.WorkspaceFolder): boolean {
@@ -540,6 +562,7 @@ export class ElideWorkspace implements vscode.Disposable {
     const projects = this.projects.filter((p) => !p.workspaceRoot);
     const only = projects.length === 1 ? projects[0] : undefined;
     this.ui.setProjectLabel(only ? (only.model?.name ?? path.basename(only.root)) : undefined);
+    this.ui.setElideVersions([...new Set(projects.flatMap((project) => (project.model ? [project.model.elideVersion] : [])))]);
   }
 
   /**
@@ -651,6 +674,7 @@ export class ElideWorkspace implements vscode.Disposable {
       state.installedMarks = marks;
       state.lastError = undefined;
       state.elideMissing = false;
+      state.trees = treeWatchSet([...state.projects.keys()]);
       this.publishManifestError(folder, undefined);
       this.refreshStatus();
     } catch (e) {
@@ -751,6 +775,10 @@ export class ElideWorkspace implements vscode.Disposable {
       };
       try {
         const cli = new ElideCli(dist, project.root, config.flags);
+        begin("Checking the Elide version");
+        const { version } = await cli.capabilities({ onCommand, signal });
+        this.ui.log(`  [${rel}] elide ${version}`);
+        if (!isSupportedElideVersion(version)) throw new UnsupportedElideVersionError(version);
         begin("Reading the project manifest");
         const manifest = await cli.manifest({ onCommand, signal });
         const options: BuildModelOptions = { onCommand, onProject, signal, onProgress: begin, jdk: { override: config.jdkHome } };
@@ -799,7 +827,6 @@ export class ElideWorkspace implements vscode.Disposable {
       }
     }
     if (signal.aborted) throw signal.reason;
-    this.warnOnOldElide(dist, models[0]?.elideVersion);
 
     // With Komodo the folder has no JetBrains import: no workspace.json, no JetBrains server configuration or reload.
     if (importsWorkspaceJson(config) && models.length > 0) {
@@ -914,25 +941,6 @@ export class ElideWorkspace implements vscode.Disposable {
         lockDigest: await lockfileDigest(memberRoot),
       });
     }
-  }
-
-  /**
-   * Log the Elide release every sync and warn once per distribution when it predates {@link MIN_ELIDE_VERSION}:
-   * an older CLI lacks flags this extension relies on (`install --with`, `test --reporter=tap`, `build --inspect`).
-   */
-  private warnOnOldElide(dist: ElideDistribution, version: string | undefined): void {
-    if (!version) return;
-    this.ui.log(`elide ${version}`);
-    if (isSupportedElideVersion(version) || warnedVersions.has(dist.home)) return;
-    warnedVersions.add(dist.home);
-    void vscode.window
-      .showWarningMessage(
-        `Elide ${version} at ${dist.home} is older than ${MIN_VERSION_DISPLAY} required by this extension; some features may not work.`,
-        "Installation docs",
-      )
-      .then((pick) => {
-        if (pick) void vscode.env.openExternal(vscode.Uri.parse(INSTALL_DOCS));
-      });
   }
 
   /**
@@ -1106,6 +1114,20 @@ export class ElideWorkspace implements vscode.Disposable {
     this.publishManifestError(folder, manifestError);
     if (e instanceof ElideNotFoundError || e instanceof InvalidElideHomeError) {
       reportElideMissing(this.ui, e);
+      return;
+    }
+    if (e instanceof ElideEnvironmentError) {
+      const roots = this.projectsIn(folder);
+      const project = (e.cwd ? this.projectAt(e.cwd) : undefined) ?? roots.find((candidate) => !candidate.workspaceRoot);
+      if (project) {
+        showEnvironmentFailure(this, project, e);
+        return;
+      }
+    }
+    if (e instanceof UnsupportedElideVersionError) {
+      void vscode.window.showErrorMessage(e.message, "Installation docs").then((pick) => {
+        if (pick) void vscode.env.openExternal(vscode.Uri.parse(INSTALL_DOCS));
+      });
       return;
     }
     const actions = ["Show Log", "Show Activity"];

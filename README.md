@@ -25,8 +25,8 @@ and a pinned (`&version=`) link.
 
 ## Requirements
 
-- Elide **1.5+** installed (`~/.local/share/elide`, `$ELIDE_HOME`, or `elide` on `PATH`). **1.6.1+** adds live task
-  progress and batched classpath queries; older releases work without them.
+- Elide **1.7.0+** installed (`~/.local/share/elide`, `$ELIDE_HOME`, or `elide` on `PATH`). A project pinning an
+  older release in `.elideversion` fails to sync with the version it found.
 - For the default language server, the **Kotlin by JetBrains** extension (`JetBrains.kotlin-server`, ≥ 0.0.11),
   installed separately from the Marketplace. Complete its one-time region / data-sharing setup for Kotlin/Java
   analysis and JVM debugging. Elide activates independently: sync, build, layoutlib previews and environment diagnostics do not
@@ -48,12 +48,11 @@ Opening a folder that contains `elide.pkl` runs a **sync**:
 1. `elide project export` — the project manifest as JSON (declared source sets, Kotlin compiler options,
    entrypoints). One additional `elide project export --format=intellij` per workspace supplies Elide's resolved
    source conventions for every member, including `src/main/kotlin`; the extension does not reconstruct them
-   from raw manifest defaults. Explicit source selectors remain intact. Elide 1.5 uses its legacy `elide manifest`
-   command and source schema instead.
+   from raw manifest defaults. Explicit source selectors remain intact. Before that, `elide info --json` reports the
+   effective Elide version (the pinned one, when `.elideversion` pins one), its commands and its components.
 2. `elide install` — only when the lockfile (`.dev/elide.lock*.bin`) is older than the manifest.
 3. The compile classpath of every compilable source set (plus the runtime and Android `provided` ones an Android
-   project needs): one `elide classpath --json <set>:<usage>…` per project on Elide 1.6.1+, one
-   `elide classpath <set>:<usage>` per query before that.
+   project needs): one `elide classpath --json <set>:<usage>…` per project.
 4. `workspace.json` is written at the workspace folder root in the Kotlin LSP's JSON workspace format (one module per
    source set, one library per jar with `-sources.jar`/`-javadoc.jar` attached when present, the selected JDK as SDK,
    Kotlin language/API level and free compiler args as kotlinc flags).
@@ -84,7 +83,7 @@ what is in progress, a sync that runs longer than two seconds also shows a cance
 sync and Compose preview build, with each step's duration, share of the whole and output. The status bar tooltip and
 the `Elide` output channel end each sync with a breakdown of where its time went.
 
-Every CLI process the extension drives itself runs with `ELIDE_PROGRESS=json`. Elide 1.6.1+ then writes one JSON
+Every CLI process the extension drives itself runs with `ELIDE_PROGRESS=json`. Elide then writes one JSON
 record per build event on stderr (task started, progress, finished; messages with absolute source locations; the
 verdict), so running tasks and their progress show while they run — `Resolving Maven dependencies: 40% (1/3)` in
 the status bar. The records are rendered back to the text Elide prints without a terminal for the `Elide` output
@@ -221,11 +220,11 @@ no longer matches the file are omitted. Temporary artifacts are removed after co
 A failed coverage minimum errors the project run without changing individual passing test results.
 
 Older CLIs fall back to guest LCOV (`.dev/reports/coverage/js/lcov.info`) and JaCoCo XML
-(`.dev/reports/coverage/jvm/<task>/`, or `.dev/artifacts/coverage/jvm/<task>/` before Elide 1.6).
+(`.dev/reports/coverage/jvm/<task>/`).
 For that fallback, Elide's default JVM execution data (`.exec`) is not sufficient; configure an XML report:
 
 ```pkl
-import "elide:Coverage.pkl" as Coverage
+import "elide:coverage.pkl" as Coverage
 
 coverage {
   jvm {
@@ -235,9 +234,6 @@ coverage {
   }
 }
 ```
-
-Before Elide 1.6 the same setting is `testing { coverage { jvm { reports { Jvm.xmlReport() } } } }`, with
-`import "elide:Jvm.pkl" as Jvm`.
 
 JaCoCo sources are resolved against the project's source roots by package and file name, so a Kotlin file whose
 directory does not match its package is not shown.
@@ -574,10 +570,10 @@ project-provided global `ElideBuild` declarations take precedence over the bundl
 2. Declare the module in `elide.pkl`:
    ```pkl
    extensions {
-     "tools/tasks.ts"
+     "file:tools/tasks.ts"
    }
    ```
-   Local literal declarations, including `new { from = "tools/tasks.ts" config { ... } }`, link
+   Local literal declarations, including `new { from = "file:tools/tasks.ts" config { ... } }`, link
    directly to their files from the current editor buffer. Shared member paths such as
    `../tools/tasks.ts` stay within the Elide workspace. Links never fetch remote extensions.
    Computed paths, raw/multiline Pkl strings and files outside the source tree are not linked.
@@ -586,7 +582,7 @@ project-provided global `ElideBuild` declarations take precedence over the bundl
 4. Package reusable extensions with `Extensions.ExtensionArchive`. Its manifest **Build** lens
    runs `package-extension-<artifact key>` and writes the `.elx` archive. With Pkl language support
    installed, `elide-extension` inserts a declaration and `elide-extension-archive` inserts an
-   artifact (after `import "elide:Extensions.pkl" as Extensions`).
+   artifact (after `import "elide:extensions.pkl" as Extensions`).
 
 The runnable example is [`samples/build-extension`](samples/build-extension). Build/sync require
 an Elide distribution supporting build extensions, selected with `elide.home`; some older

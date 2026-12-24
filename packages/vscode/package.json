@@ -67,7 +67,8 @@
     "onView:elide.projects",
     "onView:elide.activity",
     "onView:elide.taskProgress",
-    "onWebviewPanel:elide.composePreview"
+    "onWebviewPanel:elide.composePreview",
+    "onDebugResolve:elide-guest"
   ],
   "contributes": {
     "typescriptServerPlugins": [
@@ -101,6 +102,10 @@
       {
         "id": "elide.composePreview",
         "label": "Elide Compose Preview"
+      },
+      {
+        "id": "elide.project",
+        "label": "Elide"
       }
     ],
     "languages": [
@@ -464,6 +469,26 @@
           "scope": "resource",
           "default": true,
           "description": "Show Run/Debug code lenses above JVM main functions and on entrypoints, scripts and artifacts in elide.pkl."
+        },
+        "elide.mcp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Offer each synced folder's `elide mcp` server (the project's tools, such as `project/context`) to VS Code's agents."
+        },
+        "elide.java.languageServer": {
+          "type": "string",
+          "enum": [
+            "off",
+            "elide"
+          ],
+          "default": "off",
+          "scope": "resource",
+          "enumDescriptions": [
+            "No Java language server from Elide.",
+            "Elide's Java language server (`elide lsp`) serves the folder's `.java` files."
+          ],
+          "markdownDescription": "Java language server for synced folders. Enable `elide` only when no other Java language server (such as the JetBrains or Red Hat extension) serves the folder."
         }
       }
     },
@@ -530,6 +555,51 @@
         "category": "Elide",
         "title": "Run Elide Command…",
         "icon": "$(play)"
+      },
+      {
+        "command": "elide.check",
+        "category": "Elide",
+        "title": "Check Project",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "elide.openReport",
+        "category": "Elide",
+        "title": "Open Latest Report",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "elide.replayTestFailure",
+        "category": "Elide",
+        "title": "Replay Test Failure…",
+        "icon": "$(debug-rerun)"
+      },
+      {
+        "command": "elide.flagsList",
+        "category": "Elide",
+        "title": "List Feature Flags"
+      },
+      {
+        "command": "elide.flagsSet",
+        "category": "Elide",
+        "title": "Set Feature Flag…"
+      },
+      {
+        "command": "elide.typesSync",
+        "category": "Elide",
+        "title": "Sync Editor Types"
+      },
+      {
+        "command": "elide.runFile",
+        "category": "Elide",
+        "title": "Run File",
+        "icon": "$(play)"
+      },
+      {
+        "command": "elide.debugFile",
+        "category": "Elide",
+        "title": "Debug File",
+        "icon": "$(debug-alt)"
       },
       {
         "command": "elide.newProject",
@@ -897,6 +967,14 @@
         {
           "command": "elide.cancelActivity",
           "when": "false"
+        },
+        {
+          "command": "elide.runFile",
+          "when": "resourceLangId =~ /^(javascript|typescript|javascriptreact|typescriptreact|python)$/ && elide.hasProjects && resourceScheme == file"
+        },
+        {
+          "command": "elide.debugFile",
+          "when": "resourceLangId =~ /^(javascript|typescript|javascriptreact|typescriptreact|python)$/ && elide.hasProjects && resourceScheme == file"
         }
       ],
       "view/title": [
@@ -1090,6 +1168,18 @@
           "when": "(view == elide.activity || view == elide.taskProgress) && viewItem =~ /^activity/",
           "group": "inline@2"
         }
+      ],
+      "editor/title/run": [
+        {
+          "command": "elide.runFile",
+          "when": "resourceLangId =~ /^(javascript|typescript|javascriptreact|typescriptreact|python)$/ && elide.hasProjects && resourceScheme == file",
+          "group": "elide@1"
+        },
+        {
+          "command": "elide.debugFile",
+          "when": "resourceLangId =~ /^(javascript|typescript|javascriptreact|typescriptreact|python)$/ && elide.hasProjects && resourceScheme == file",
+          "group": "elide@2"
+        }
       ]
     },
     "viewsContainers": {
@@ -1160,7 +1250,7 @@
         ],
         "pattern": [
           {
-            "regexp": "^(?:\\[\\s*[^\\]]+\\]\\s?)?(error|warning|info):\\s+(?:\\[\\w+\\]\\s*)?(?:[\\w.+-]+:\\s+)?(.*)$",
+            "regexp": "^(?:\\[\\s*[^\\]]+\\]\\s?)?(error|warning|hint):\\s+(?:\\[\\w+\\]\\s*)?(?:[\\w.+-]+:\\s+)?(.*)$",
             "severity": 1,
             "message": 2
           },
@@ -1182,13 +1272,7 @@
         "properties": {
           "command": {
             "type": "string",
-            "enum": [
-              "build",
-              "run",
-              "test",
-              "install"
-            ],
-            "description": "Elide CLI command to run."
+            "markdownDescription": "Elide CLI command to run: `build`, `run`, `test`, `check`, `install`, or any other the installed Elide offers (`elide info`)."
           },
           "args": {
             "type": "array",
@@ -1249,6 +1333,21 @@
       },
       {
         "language": "java"
+      },
+      {
+        "language": "javascript"
+      },
+      {
+        "language": "typescript"
+      },
+      {
+        "language": "javascriptreact"
+      },
+      {
+        "language": "typescriptreact"
+      },
+      {
+        "language": "python"
       }
     ],
     "debuggers": [
@@ -1639,6 +1738,107 @@
             }
           }
         ]
+      },
+      {
+        "type": "elide-guest",
+        "label": "Elide: JavaScript, TypeScript, Python",
+        "languages": [
+          "javascript",
+          "typescript",
+          "javascriptreact",
+          "typescriptreact",
+          "python"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "JavaScript, TypeScript or Python file to run.",
+                "default": "${file}"
+              },
+              "command": {
+                "type": "string",
+                "enum": [
+                  "run",
+                  "test"
+                ],
+                "default": "run",
+                "description": "Elide command that runs it."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Arguments passed to the program, after `--`."
+              },
+              "elideArgs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Further positional arguments of the Elide command, before the program."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working directory; the owning Elide project by default."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables for Elide."
+              },
+              "project": {
+                "type": "string",
+                "description": "Project root, relative to the workspace folder."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false,
+                "description": "Stop at the first line."
+              }
+            }
+          },
+          "attach": {
+            "properties": {
+              "host": {
+                "type": "string",
+                "default": "127.0.0.1",
+                "description": "Host of a running `elide run --debugger=dap`."
+              },
+              "port": {
+                "type": "number",
+                "default": 4711,
+                "description": "Its debugger port."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "elide-guest",
+            "request": "launch",
+            "name": "Elide: Debug current file",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Elide: Debug JavaScript, TypeScript or Python",
+            "body": {
+              "type": "elide-guest",
+              "request": "launch",
+              "name": "Elide: Debug ${1:file}",
+              "program": "^\"\\${file}\""
+            }
+          }
+        ]
       }
     ],
     "walkthroughs": [
@@ -1650,7 +1850,7 @@
           {
             "id": "install",
             "title": "Install Elide",
-            "description": "The extension drives the `elide` CLI, so Elide 1.5+ must be installed.\n[Installation docs](https://docs.elide.dev/installation)\n[Set elide.home](command:workbench.action.openSettings?%22elide.home%22)",
+            "description": "The extension drives the `elide` CLI, so Elide 1.7.0+ must be installed.\n[Installation docs](https://docs.elide.dev/installation)\n[Set elide.home](command:workbench.action.openSettings?%22elide.home%22)",
             "media": {
               "markdown": "media/walkthrough/install.md"
             },

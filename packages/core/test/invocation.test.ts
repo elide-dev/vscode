@@ -5,6 +5,7 @@ import {
   elideInvocationOptionsFrom,
   installClassifierOptions,
   mergeElideInvocationOptions,
+  splitArgs,
   type ElideInvocationOptions,
 } from "../src/index.js";
 
@@ -54,6 +55,15 @@ describe("elideInvocationArgs", () => {
 
   test("drops empty flags and unnamed options", () => {
     expect(elideInvocationArgs("build", { flags: ["", "  "], options: { "  ": true } })).toEqual(["build"]);
+  });
+});
+
+describe("splitArgs", () => {
+  test("splits on whitespace, honouring quotes and escapes", () => {
+    expect(splitArgs(`  --fix  'two words' "say \\"hi\\"" a\\ b ""  `)).toEqual(["--fix", "two words", 'say "hi"', "a b", ""]);
+    expect(splitArgs('"C:\\tmp\\x" C:\\a a\\ b "q\\"r"')).toEqual(["C:\\tmp\\x", "C:\\a", "a b", 'q"r']);
+    expect(splitArgs("")).toEqual([]);
+    expect(splitArgs(`--name="open quote`)).toEqual(["--name=open quote"]);
   });
 });
 

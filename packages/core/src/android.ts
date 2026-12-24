@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { unqualifiedTaskName, type BuildTaskInfo } from "./buildTasks.js";
 import { OUTPUT_DIR } from "./elide.js";
 import type { AndroidArtifact, AndroidArtifactKind } from "./manifest.js";
+import { logicalOutputPath, outputRoot, physicalOutputMarker } from "./outputs.js";
 import { normalizePath } from "./sourceRoots.js";
 import { ANDROID_LIBRARIES_DIR, ANDROID_STAGE_DIR, ARTIFACTS_DIR } from "./workspace.js";
 
@@ -193,9 +194,16 @@ export function readAndroidManifest(file: string): AndroidManifestFacts | undefi
   }
 }
 
-/** The merged manifest Elide stages for an artifact and links its APK from: `.dev/android/<artifact>/AndroidManifest.xml`. */
+/**
+ * The output of the Android task `<prefix>-<artifact>`, under its latest tree: `android/<artifact>/<file>`.
+ */
+function androidStage(root: string, prefix: string, artifact: string, file: string): string {
+  return path.join(outputRoot(root, `${prefix}-${artifact}`), ANDROID_STAGE_DIR, artifact, file);
+}
+
+/** The merged manifest `android-manifest-<artifact>` stages and the APK is linked from. */
 export function androidMergedManifest(root: string, artifact: string): string {
-  return path.join(root, OUTPUT_DIR, ANDROID_STAGE_DIR, artifact, "AndroidManifest.xml");
+  return androidStage(root, "android-manifest", artifact, "AndroidManifest.xml");
 }
 
 /**
@@ -268,8 +276,10 @@ export function androidKeystoreTask(artifact: string): string {
  * Archive `elide build <artifact>` publishes: `.dev/artifacts/<name>`, where the name is the artifact's own when it
  * declares one and `<key>.apk` / `<key>.aab` / `<key>.aar` otherwise.
  */
-export function androidArtifactFile(root: string, artifact: string, kind: AndroidArtifactKind, outputName?: string): string {
-  if (kind === "feature") return path.join(root, OUTPUT_DIR, ANDROID_STAGE_DIR, artifact, `${artifact}.zip`);
+export function androidArtifactFile(
+  root: string, artifact: string, kind: AndroidArtifactKind, outputName?: string,
+): string {
+  if (kind === "feature") return androidStage(root, "android-module", artifact, `${artifact}.zip`);
   return path.join(root, OUTPUT_DIR, ARTIFACTS_DIR, outputName || `${artifact}.${kind}`);
 }
 
@@ -302,7 +312,7 @@ export function androidMappingTask(artifact: string): string {
  * outside the published artifacts directory.
  */
 export function androidClassesJar(root: string, artifact: string): string {
-  return path.join(root, OUTPUT_DIR, ANDROID_STAGE_DIR, artifact, "classes.jar");
+  return androidStage(root, "android-classes", artifact, "classes.jar");
 }
 
 /**
@@ -320,7 +330,7 @@ const R_CLASSES_DIR = "r-classes";
 
 /** Compiled `R` classes of an Android artifact, which the build puts on the compile classpath as provided. */
 export function androidRClasses(root: string, artifact: string): string {
-  return path.join(root, OUTPUT_DIR, ANDROID_STAGE_DIR, artifact, R_CLASSES_DIR);
+  return androidStage(root, "android-r", artifact, R_CLASSES_DIR);
 }
 
 /**
@@ -330,7 +340,7 @@ export function androidRClasses(root: string, artifact: string): string {
  * projects has two of them, and `r-classes` alone says nothing about which.
  */
 export function androidRClassesArtifact(entry: string): string | undefined {
-  const parts = normalizePath(path.resolve(entry)).split("/");
+  const parts = logicalOutputPath(normalizePath(path.resolve(entry))).split("/");
   if (parts.pop() !== R_CLASSES_DIR) return undefined;
   const artifact = parts.pop();
   return parts.pop() === ANDROID_STAGE_DIR && artifact ? artifact : undefined;
@@ -385,8 +395,8 @@ export interface ExplodedAndroidLibrary {
   version: string;
 }
 
-/** `/.dev/android/libraries/`: the only directory a published archive is exploded into. */
-const EXPLODED_LIBRARIES_MARKER = `/${OUTPUT_DIR}/${ANDROID_STAGE_DIR}/${ANDROID_LIBRARIES_DIR}/`;
+/** `android/libraries/` below `.dev` or a tree of it: the only directory a published archive is exploded into. */
+const EXPLODED_LIBRARIES_MARKER = `${ANDROID_STAGE_DIR}/${ANDROID_LIBRARIES_DIR}/`;
 
 /**
  * The archive `entry` was exploded from, when it is a path below a project's exploded-library directory.
@@ -397,16 +407,16 @@ const EXPLODED_LIBRARIES_MARKER = `/${OUTPUT_DIR}/${ANDROID_STAGE_DIR}/${ANDROID
  */
 export function explodedAndroidLibrary(entry: string): ExplodedAndroidLibrary | undefined {
   const normalized = normalizePath(path.resolve(entry));
-  const marker = normalized.lastIndexOf(EXPLODED_LIBRARIES_MARKER);
-  if (marker < 0) return undefined;
-  const parts = normalized.slice(marker + EXPLODED_LIBRARIES_MARKER.length).split("/");
+  const marker = physicalOutputMarker(normalized, EXPLODED_LIBRARIES_MARKER);
+  if (!marker) return undefined;
+  const parts = normalized.slice(marker.end).split("/");
   // `<group…>/<artifact>/<version>/<file>`: the group is every segment the other three leave over.
   if (parts.length < 4) return undefined;
   const version = parts[parts.length - 2] ?? "";
   const artifact = parts[parts.length - 3] ?? "";
   const group = parts.slice(0, -3).join(".");
   if (!group || !artifact || !version) return undefined;
-  return { root: normalized.slice(0, marker), coordinate: `${group}:${artifact}:${version}`, group, artifact, version };
+  return { root: normalized.slice(0, marker.start), coordinate: `${group}:${artifact}:${version}`, group, artifact, version };
 }
 
 /** Where to look for an installed Android SDK, in the order the build looks. */

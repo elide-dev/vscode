@@ -254,7 +254,7 @@ function prepareKtjvmSample(): void {
 
   // The manifest takes its dependency versions from a local module: editing only that module must resync (index.ts 3b).
   const manifest = path.join(sample, "elide.pkl");
-  writeFileSync(manifest, readFileSync(manifest, "utf8").replace(`import "elide:Sources.pkl" as Sources\n`, `$&import "versions.pkl"\n`));
+  writeFileSync(manifest, readFileSync(manifest, "utf8").replace(`import "elide:sources.pkl" as Sources\n`, `$&import "versions.pkl"\n`));
   writeFileSync(path.join(sample, "versions.pkl"), `guava = "33.4.0-jre"\n`);
 
   // A vendored checkout with its own manifest, nested inside the project: a separate build the sample never invokes,
@@ -264,7 +264,7 @@ function prepareKtjvmSample(): void {
   writeFileSync(
     path.join(sample, "vendored", "elide.pkl"),
     `amends "elide:project.pkl"
-import "elide:Sources.pkl" as Sources
+import "elide:sources.pkl" as Sources
 
 name = "vendored-sample"
 

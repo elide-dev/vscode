@@ -154,6 +154,34 @@ describe("progress records", () => {
     ];
     for (const record of silent) expect(renderElideRecord(record)).toEqual([]);
   });
+
+  const render = (line: string) => renderElideRecord(parseElideRecord(line)!);
+
+  test("a managed tool's install says only how it ended", () => {
+    expect(render(`{"type":"tool","task":"toolchain-install","name":"node","version":"24.11.0","state":"installed","received":1024,"reused":false,"time":1}`)).toEqual(["✓ node 24.11.0 installed"]);
+    expect(render(`{"type":"tool","name":"bun","version":"1.3.0","state":"failed","time":1}`)).toEqual(["✗ bun 1.3.0 failed"]);
+    expect(render(`{"type":"tool","name":"bun","version":"1.3.0","state":"downloading","received":10,"total":100,"time":1}`)).toEqual([]);
+    expect(parseElideRecord(`{"type":"tool","version":"1","state":"installed","time":1}`)).toBeUndefined();
+  });
+
+  test("the device a task picked is named, by serial when it has no name", () => {
+    expect(render(`{"type":"device","serial":"emulator-5554","name":"Pixel_6","task":"android-run-app","time":1}`)).toEqual(["Device: Pixel_6"]);
+    expect(render(`{"type":"device","serial":"emulator-5554","time":1}`)).toEqual(["Device: emulator-5554"]);
+  });
+
+  test("a trace names its file", () => {
+    expect(render(`{"type":"trace","path":"/p/.dev/trace.json","time":1}`)).toEqual(["Trace: /p/.dev/trace.json"]);
+  });
+
+  test("resolved dependencies are counted; each listed package has no line of its own", () => {
+    expect(render(`{"type":"dependency","ecosystem":"maven","id":"com.google.guava:guava","version":"33.4.8-jre","direct":true,"time":1}`)).toEqual([]);
+    expect(render(`{"type":"dependencies","ecosystem":"maven","resolved":12,"listed":12,"direct":2,"transitive":10,"overrides":0,"exclusions":0,"upToDate":true,"time":1}`)).toEqual(["maven: 12 resolved"]);
+    expect(render(`{"type":"dependencies","ecosystem":"npm","time":1}`)).toEqual([]);
+  });
+
+  test("a message keeps the tool's code", () => {
+    expect(parseElideRecord(`{"type":"message","level":"warning","text":"unused","code":"F401","time":1}`)).toMatchObject({ code: "F401" });
+  });
 });
 
 describe("failure report", () => {

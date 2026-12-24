@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   ElideCli,
+  ElideEnvironmentError,
   ElideNotFoundError,
   InvalidElideHomeError,
   distributionAt,
+  forgetCapabilities,
   importedModules,
   isLockfileCurrent,
   lockfileDigest,
@@ -14,6 +16,7 @@ import {
   outermostManifests,
   parseClasspath,
   resolveElideDistribution,
+  UnsupportedElideVersionError,
 } from "../src/index.js";
 
 describe("resolveElideDistribution", () => {
@@ -181,31 +184,28 @@ describe("isLockfileCurrent", () => {
   });
 });
 
-describe("ElideCli.manifest", () => {
+describe("ElideCli capabilities and export", () => {
   const dirs: string[] = [];
   afterAll(() => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   });
 
-  /**
-   * A CLI reporting `version` that records every argv it is given and answers `answers`, refusing the other
-   * manifest command the way a release that no longer carries it does.
-   */
-  const cliReporting = (version: string, answers: "manifest" | "project" | "both" | "none" = "both") => {
+  /** A CLI that records every argv and answers `info --json` with `info` (or rejects it, as a pre-1.7 release does). */
+  const cliAnswering = (info: string | undefined, extra = "") => {
     const home = mkdtempSync(path.join(tmpdir(), "elide-home-"));
     const root = mkdtempSync(path.join(tmpdir(), "elide-proj-"));
     dirs.push(home, root);
     const log = path.join(root, "argv.log");
-    const answered = answers === "both" ? "manifest|project" : answers === "none" ? "--nothing" : answers;
     mkdirSync(path.join(home, "bin"));
     writeFileSync(
       path.join(home, "bin", "elide"),
       `#!/bin/sh
 echo "$*" >> "${log}"
-case "$1" in
-  --version) echo "${version}" ;;
-  ${answered}) echo '{"name":"app"}' ;;
-  *) echo "elide $1: removed" >&2; exit 2 ;;
+${extra}
+case "$*" in
+  "info --json") ${info === undefined ? `echo "error: unexpected argument '--json' found" >&2; exit 2` : `echo '${info}'`} ;;
+  "project export") echo '{"name":"app"}' ;;
+  *) echo "elide $1: unknown" >&2; exit 2 ;;
 esac
 `,
     );
@@ -215,59 +215,36 @@ esac
       argv: (): string[] => readFileSync(log, "utf8").trim().split("\n"),
     };
   };
+  const info = (version: string) => JSON.stringify({ version, components: { python: { kind: "engine", availability: "installable" } }, globalFlags: [{ names: ["--debug"] }], commands: { check: { flags: [{ names: ["--fix"] }] } } });
 
-  test("1.6 and newer export the project; an older release keeps the command it retired", async () => {
-    const recent = cliReporting("1.6.1+abc1234");
-    expect((await recent.cli.manifest()).name).toBe("app");
-    expect(recent.argv()).toEqual(["--version", "project export"]);
-
-    const older = cliReporting("1.5.4+abc1234");
-    expect((await older.cli.manifest()).name).toBe("app");
-    expect(older.argv()).toEqual(["--version", "manifest"]);
-  });
-
-  test("legacy manifests keep their schema roots without requesting an unsupported IDE export", async () => {
-    const { cli, argv } = cliReporting("1.5.4+abc1234", "manifest");
-    await cli.manifest();
-    expect(await cli.workspaceSources()).toBeUndefined();
-    expect(argv()).toEqual(["--version", "manifest"]);
-  });
-
-  test("a modern source export with the wrong shape fails instead of silently importing legacy defaults", async () => {
-    const { cli, argv } = cliReporting("1.6.1+abc1234");
-    await cli.manifest();
-    await expect(cli.workspaceSources()).rejects.toThrow(/resolved source sets/);
-    expect(argv()).toEqual(["--version", "project export", "project export --format=intellij"]);
-  });
-
-  test("the version is asked once per binary, across instances, until the binary is replaced", async () => {
-    const { cli, argv } = cliReporting("1.6.1+abc1234");
-    await cli.manifest();
-    await cli.manifest();
-    // Every member of a workspace, and every later sync, gets a CLI of its own on the same distribution.
-    const member = new ElideCli(cli.dist, cli.projectRoot);
-    expect(await member.version()).toBe("1.6.1+abc1234");
-    await member.manifest();
-    expect(argv()).toEqual(["--version", "project export", "project export", "project export"]);
-
-    const script = readFileSync(cli.dist.bin, "utf8");
-    rmSync(cli.dist.bin);
-    writeFileSync(cli.dist.bin, script.replace("1.6.1+abc1234", "1.6.2+def5678"), { mode: 0o755 });
-    expect(await new ElideCli(cli.dist, cli.projectRoot).version()).toBe("1.6.2+def5678");
-  });
-
-  test("a version that does not match the binary is answered by the other command, once", async () => {
-    // A wrapper reporting an old version in front of a release that retired `manifest`, which is what a stub does.
-    const { cli, argv } = cliReporting("1.4.0+stub", "project");
+  test("the project is exported by `project export`", async () => {
+    const { cli, argv } = cliAnswering(info("1.7.0"));
     expect((await cli.manifest()).name).toBe("app");
-    await cli.manifest();
-    expect(argv()).toEqual(["--version", "manifest", "project export", "project export"]);
+    expect(argv()).toEqual(["project export"]);
   });
 
-  test("a project neither command can describe fails with the error of the one its version named", async () => {
-    const { cli, argv } = cliReporting("1.6.1+abc1234", "none");
-    await expect(cli.manifest()).rejects.toThrow(/project export/);
-    expect(argv()).toEqual(["--version", "project export", "manifest"]);
+  test("capabilities are asked once per binary and project root, until a pin there changes", async () => {
+    const { cli, argv } = cliAnswering(info("1.7.0-rc.3"));
+    expect(await cli.version()).toBe("1.7.0-rc.3");
+    const caps = await new ElideCli(cli.dist, cli.projectRoot).capabilities();
+    expect(caps.commands.check?.flags).toEqual([{ names: ["--fix"] }]);
+    expect(caps.components.python?.kind).toBe("engine");
+    expect(argv()).toEqual(["info --json"]);
+    forgetCapabilities(path.dirname(cli.projectRoot));
+    await cli.capabilities();
+    expect(argv()).toEqual(["info --json", "info --json"]);
+  });
+
+  test("a CLI that cannot answer `info --json` is an unsupported release", async () => {
+    await expect(cliAnswering(undefined).cli.capabilities()).rejects.toBeInstanceOf(UnsupportedElideVersionError);
+    await expect(cliAnswering("not json").cli.capabilities()).rejects.toBeInstanceOf(UnsupportedElideVersionError);
+  });
+
+  test("a missing pinned release keeps its own error", async () => {
+    const { cli } = cliAnswering(info("1.7.0"), `echo "elide: .elideversion pins Elide 1.6.4, which is not installed. Run 'elide use 1.6.4' to install it." >&2; exit 1`);
+    const error = await cli.capabilities().then(() => undefined, (e: unknown) => e);
+    expect(error).toBeInstanceOf(ElideEnvironmentError);
+    expect((error as ElideEnvironmentError).version).toBe("1.6.4");
   });
 });
 
@@ -360,8 +337,7 @@ describe("ElideCli.classpaths", () => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   });
 
-  /** A CLI reporting `version` that answers `--json` only when `json` is set, failing on a set named `broken`. */
-  const cliReporting = (version: string, json: boolean) => {
+  const cli = () => {
     const home = mkdtempSync(path.join(tmpdir(), "elide-home-"));
     const root = mkdtempSync(path.join(tmpdir(), "elide-proj-"));
     dirs.push(home, root);
@@ -372,11 +348,8 @@ describe("ElideCli.classpaths", () => {
       `#!/bin/sh
 echo "$*" >> "${log}"
 case "$*" in
-  --version) echo "${version}" ;;
   *broken*) echo "no such source set" >&2; exit 1 ;;
-  "classpath --json"*) ${json ? `echo '{"main:compile":["/m2/a.jar","lib/b.jar"],"main:runtime":["/m2/a.jar","/m2/r.jar"]}'` : `echo "Unknown option: '--json'" >&2; exit 2`} ;;
-  "classpath main:compile") echo "/m2/a.jar:lib/b.jar" ;;
-  "classpath main:runtime") echo "/m2/a.jar:/m2/r.jar" ;;
+  "classpath --json"*) echo '{"main:compile":["/m2/a.jar","lib/b.jar"],"main:runtime":["/m2/a.jar","/m2/r.jar"]}' ;;
 esac
 `,
     );
@@ -387,42 +360,18 @@ esac
       argv: (): string[] => readFileSync(log, "utf8").trim().split("\n"),
     };
   };
-  const answers = (root: string) => new Map([
-    ["main:compile", ["/m2/a.jar", path.join(root, "lib/b.jar")]],
-    ["main:runtime", ["/m2/a.jar", "/m2/r.jar"]],
-  ]);
 
-  test("an option rejection overrides a development distribution's new version hint", async () => {
-    const { cli, root, argv } = cliReporting("1.6.1+extensions", false);
-    expect(await cli.classpaths(["main:compile", "main:runtime"])).toEqual(answers(root));
-    expect(await cli.classpaths(["main:compile"])).toEqual(new Map([["main:compile", answers(root).get("main:compile")]]));
-    expect(argv().filter((line) => line.startsWith("classpath --json"))).toEqual(["classpath --json main:compile main:runtime"]);
+  test("every query is answered from one process", async () => {
+    const { cli: elide, root, argv } = cli();
+    expect(await elide.classpaths(["main:compile", "main:runtime"])).toEqual(new Map([
+      ["main:compile", ["/m2/a.jar", path.join(root, "lib/b.jar")]],
+      ["main:runtime", ["/m2/a.jar", "/m2/r.jar"]],
+    ]));
+    expect(argv()).toEqual(["classpath --json main:compile main:runtime"]);
   });
 
-  test("1.6.1 answers every query from one process; an older release is asked one query at a time", async () => {
-    const recent = cliReporting("1.6.1+abc1234", true);
-    expect(await recent.cli.classpaths(["main:compile", "main:runtime"])).toEqual(answers(recent.root));
-    expect(recent.argv()).toEqual(["--version", "classpath --json main:compile main:runtime"]);
-
-    const older = cliReporting("1.6.0+abc1234", false);
-    expect(await older.cli.classpaths(["main:compile", "main:runtime"])).toEqual(answers(older.root));
-    expect(older.argv()).toEqual(["--version", "classpath main:compile", "classpath main:runtime"]);
-  });
-
-  test("a version that cannot be read is tried with --json once, and the form that answered is kept", async () => {
-    const { cli, root, argv } = cliReporting("development build", false);
-    expect(await cli.classpaths(["main:compile", "main:runtime"])).toEqual(answers(root));
-    await cli.classpaths(["main:compile"]);
-    expect(argv()).toEqual([
-      "--version",
-      "classpath --json main:compile main:runtime", "classpath main:compile", "classpath main:runtime",
-      "classpath main:compile",
-    ]);
-  });
-
-  test("a release that batches fails the call with the query that could not be resolved", async () => {
-    const { cli, argv } = cliReporting("1.6.1+abc1234", true);
-    await expect(cli.classpaths(["main:compile", "broken:provided"])).rejects.toThrow(/no such source set/);
-    expect(argv()).toEqual(["--version", "classpath --json main:compile broken:provided"]);
+  test("a query that cannot be resolved fails the call", async () => {
+    const { cli: elide } = cli();
+    await expect(elide.classpaths(["main:compile", "broken:provided"])).rejects.toThrow(/no such source set/);
   });
 });

@@ -97,14 +97,14 @@ describe("loadCoverage", () => {
   });
 
   /** A project with a Kotlin source, laid out the way `elide test --coverage` leaves its reports. */
-  const project = (layout: "1.6" | "1.5") => {
+  const project = () => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "elide-cov-")));
     dirs.push(root);
     mkdirSync(path.join(root, "src", "main", "sample"), { recursive: true });
     mkdirSync(path.join(root, "src", "test", "sample"), { recursive: true });
     writeFileSync(path.join(root, "src", "main", "sample", "Main.kt"), "");
     writeFileSync(path.join(root, "src", "math.ts"), "");
-    const jvm = path.join(root, ".dev", layout === "1.6" ? "reports" : "artifacts", "coverage", "jvm", "jvm-test");
+    const jvm = path.join(root, ".dev", "reports", "coverage", "jvm", "jvm-test");
     mkdirSync(jvm, { recursive: true });
     copyFileSync(fixture("jacoco.xml"), path.join(jvm, "jvm-test.xml"));
     writeFileSync(path.join(jvm, "jvm-test.exec"), "");
@@ -115,18 +115,16 @@ describe("loadCoverage", () => {
   };
   const sourceRoots = (root: string) => [path.join(root, "src", "main"), path.join(root, "src", "test")];
 
-  for (const layout of ["1.6", "1.5"] as const) {
-    test(`finds guest LCOV and JVM reports in the Elide ${layout} layout`, async () => {
-      const root = project(layout);
-      const { files, reports } = await loadCoverage(root, sourceRoots(root));
-      expect(reports.jacocoExec.map((f) => path.basename(f))).toEqual(["jvm-test.exec"]);
-      // MainTest.kt does not exist in this project, so only Main.kt resolves.
-      expect(files.map((f) => path.relative(root, f.path)).sort()).toEqual([path.join("src", "main", "sample", "Main.kt"), path.join("src", "math.test.ts"), path.join("src", "math.ts")]);
-    });
-  }
+  test("finds guest LCOV and JVM reports", async () => {
+    const root = project();
+    const { files, reports } = await loadCoverage(root, sourceRoots(root));
+    expect(reports.jacocoExec.map((f) => path.basename(f))).toEqual(["jvm-test.exec"]);
+    // MainTest.kt does not exist in this project, so only Main.kt resolves.
+    expect(files.map((f) => path.relative(root, f.path)).sort()).toEqual([path.join("src", "main", "sample", "Main.kt"), path.join("src", "math.test.ts"), path.join("src", "math.ts")]);
+  });
 
   test("reports older than the run are not its coverage", async () => {
-    const root = project("1.6");
+    const root = project();
     const past = new Date(Date.now() - 60_000);
     const js = path.join(root, ".dev", "reports", "coverage", "js", "lcov.info");
     utimesSync(js, past, past);
@@ -136,7 +134,7 @@ describe("loadCoverage", () => {
   });
 
   test("restates guest paths under the symlinked root the editor opened", async () => {
-    const real = project("1.6");
+    const real = project();
     const link = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), "elide-cov-link-"))), "project");
     dirs.push(path.dirname(link));
     symlinkSync(real, link, "dir");

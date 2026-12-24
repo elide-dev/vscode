@@ -1,7 +1,7 @@
 import { ManifestParseError } from "./errors.js";
 
 /**
- * Decoded `elide project export` output (`elide manifest` before 1.6).
+ * Decoded `elide project export` output.
  *
  * The CLI serializes its Pkl-derived project model with kotlinx.serialization (`encodeDefaults=false`,
  * `explicitNulls=false`, discriminator `"@type"`), so absent keys mean schema defaults and unions arrive as objects
@@ -18,15 +18,29 @@ export interface Manifest {
   /** The `android` block, when the project declares one; its presence is what makes a project an Android one. */
   android?: AndroidSettings;
   sources: Record<string, SourceSet>;
-  dependencies: { maven?: { localRepository?: string } };
-  toolchain: { engines: Record<string, string> };
+  /** `dependencyResolution.maven.localRepository`: where Maven dependencies install, relative to the project. */
+  dependencies: { localRepository?: string };
+  /** Pinned tool versions by tool name (`java`, `node`, …): `toolchain[name]`, or its `version`. */
+  toolchain: Record<string, string>;
+  /** Whether the project declares an `ios` block. */
+  ios: boolean;
+  /** An iOS-only project: `ios` without `android` or `jvm`, building only iOS, Kotlin/Native and archive artifacts. */
+  iosOnly: boolean;
+  /**
+   * `dev.types = false` (builds do not keep the editor types in `.dev/types/` current) or `flags { types = false }`
+   * (no automatic flag types).
+   */
+  typesDisabled: boolean;
   /**
    * Directories of the member projects this manifest declares, relative to the directory holding it. A manifest that
    * declares members is the root of a workspace; every other one declares none, members included: Elide workspaces
    * are exactly two layers deep.
    */
   workspaceMembers: string[];
-  /** Every `project("name")` reference among the JVM dependencies, in declaration order. */
+  /**
+   * Every `project("name")` reference that puts the other project on a JVM classpath of this one, distinct, in
+   * declaration order: the project's `dependencies`, then each source set's.
+   */
   projectReferences: ProjectReference[];
   /** JAR artifacts, keyed by the name they are declared under. */
   jars: Record<string, JarArtifact>;
@@ -45,8 +59,12 @@ export interface ProjectReference {
   project: string;
   /** Name of the artifact; absent when the reference leaves the choice to a project declaring exactly one JAR. */
   artifact?: string;
-  /** Whether the reference sits in `testPackages`, which only the tests consume. */
+  /** Whether only the tests consume it: a test selection, or a test source set's own `dependencies`. */
   test: boolean;
+  /** `deps.compileOnly(…)` outside the tests: on the compile path only. */
+  provided: boolean;
+  /** The source set whose own `dependencies` declare it; absent for the project's `dependencies`. */
+  sourceSet?: string;
 }
 
 /** A `Jvm.Jar` entry of the manifest's `artifacts`. */
@@ -73,6 +91,8 @@ export interface AndroidSettings {
   /** Build-tools release supplying `aapt2`, `d8`, `zipalign` and `apksigner`; absent resolves one from the installation. */
   buildTools?: string;
   hilt?: boolean;
+  /** Package name of the generated `R` and `BuildConfig`, and the application id unless one is declared. */
+  namespace?: string;
   device: AndroidDeviceSettings;
 }
 
@@ -81,7 +101,7 @@ export type AndroidAbi = "arm64-v8a" | "x86_64" | "armeabi-v7a" | "x86";
 
 /** The `android.device` block: the virtual device `android-avd`, `android-emulator` and `android-run-*` drive. */
 export interface AndroidDeviceSettings {
-  /** AVD name; absent takes the project's own name. */
+  /** AVD name (`device.name`); absent takes the project's own name. */
   avd?: string;
   /** System image in `sdkmanager` package form; absent derives one from the compile SDK and the host ABI. */
   systemImage?: string;
@@ -138,11 +158,16 @@ export interface KotlinSettings {
 
 export type SourceSetType = "source" | "test" | "example" | "other";
 
+/** What a source set compiles for; only `jvm` sets are modules of the editor's project model. */
+export type SourceSetPlatform = "jvm" | "ios" | "common";
+
 export interface SourceSet {
   type: SourceSetType;
+  /** The set's platform; {@link decodeManifest} resolves it for every set it declares ({@link sourceSetPlatform}). */
+  platform?: SourceSetPlatform;
   paths: string[];
   dependsOn: string[];
-  /** Resource paths keyed by source path; only JVM source sets declare them. */
+  /** Resource paths, keyed by the path they are read from; only JVM source sets declare them. */
   resources: Record<string, string>;
 }
 
@@ -162,9 +187,23 @@ export function effectiveType(name: string, set: SourceSet): SourceSetType {
   return name === TEST_SOURCE_SET ? "test" : set.type;
 }
 
+/**
+ * The platform of the source set `name`: its declared `platform`, else `jvm` for a project without `ios`; in one
+ * with it, `common…` sets are common, `ios…` sets and every set of an iOS-only project are iOS, the rest JVM.
+ */
+export function sourceSetPlatform(manifest: Pick<Manifest, "sources" | "ios" | "iosOnly">, name: string): SourceSetPlatform {
+  const declared = Object.hasOwn(manifest.sources, name) ? manifest.sources[name]?.platform : undefined;
+  if (declared) return declared;
+  if (!manifest.ios) return "jvm";
+  if (name.startsWith("common")) return "common";
+  if (name.startsWith("ios") || manifest.iosOnly) return "ios";
+  return "jvm";
+}
+
 type Json = Record<string, unknown>;
 
-function isObject(v: unknown): v is Json {
+/** Whether `v` is a JSON object (not an array). */
+export function isObject(v: unknown): v is Json {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
@@ -184,39 +223,84 @@ function stringMap(v: unknown): Record<string, string> {
   return out;
 }
 
-/**
- * Maven buckets that put a dependency on a classpath, and whether only the tests consume it. `kotlinPlugins` is left
- * out (a compiler plugin is loaded, not put on a classpath, and the CLI rejects a project reference there), and so is
- * `exclusions`, which names what is *not* resolved.
- */
-const MAVEN_BUCKETS: readonly (readonly [string, boolean])[] = [
-  ["packages", false],
-  ["devPackages", false],
-  ["modules", false],
-  ["compileOnly", false],
-  ["runtimeOnly", false],
-  ["processors", false],
-  ["testPackages", true],
-];
+/** Group uses whose `project(…)` members reach no JVM classpath of this project. */
+const NON_CLASSPATH_USES = new Set(["taskInputs", "kotlinCompilerPlugin", "annotationProcessor", "rewriteRecipe", "javascriptDev", "pythonExtra"]);
+/** Group selections no JVM module of this project consumes. */
+const NON_JVM_SELECTIONS = new Set(["androidInstrumentedTests", "kotlinNative"]);
+const TEST_SELECTIONS = new Set(["jvmHostTests", "tests"]);
 
-function decodeProjectReferences(maven: Json | undefined): ProjectReference[] {
-  const references: ProjectReference[] = [];
+const DEPENDENCY_GROUP = "elide.dependencies.DependencyGroup";
+
+function projectArtifact(entry: unknown): { project: string; artifact?: string } | undefined {
+  if (!isObject(entry) || !typeTag(entry).endsWith(".OfProjectArtifact") || !isObject(entry.value)) return undefined;
+  const { project, artifact } = entry.value;
+  return typeof project === "string" ? { project, ...(typeof artifact === "string" ? { artifact } : {}) } : undefined;
+}
+
+function kindOf(v: unknown): string | undefined {
+  return isObject(v) && typeof v.kind === "string" ? v.kind : undefined;
+}
+
+/** Each `project(…)` reference of `entries`, with the `use` and `consumers` kinds of the group holding it. */
+function* references(entries: unknown): Generator<{ reference: { project: string; artifact?: string }; use?: string; sel?: string }> {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    if (isObject(entry) && typeTag(entry) === DEPENDENCY_GROUP) {
+      const use = kindOf(entry.use);
+      const sel = kindOf(entry.consumers);
+      for (const member of Array.isArray(entry.requests) ? entry.requests : []) {
+        const reference = projectArtifact(member);
+        if (reference) yield { reference, ...(use ? { use } : {}), ...(sel ? { sel } : {}) };
+      }
+      continue;
+    }
+    const reference = projectArtifact(entry);
+    if (reference) yield { reference };
+  }
+}
+
+/** The JVM-classpath `project(…)` references of the project's and each source set's `dependencies`. */
+function decodeProjectReferences(raw: Json): ProjectReference[] {
+  const found: ProjectReference[] = [];
   const seen = new Set<string>();
-  for (const [bucket, test] of MAVEN_BUCKETS) {
-    const entries = maven?.[bucket];
-    if (!Array.isArray(entries)) continue;
-    for (const entry of entries) {
-      if (!isObject(entry) || !typeTag(entry).endsWith(".OfProjectArtifact") || !isObject(entry.value)) continue;
-      const { project, artifact } = entry.value;
-      if (typeof project !== "string") continue;
-      const reference: ProjectReference = { project, ...(typeof artifact === "string" ? { artifact } : {}), test };
-      const key = JSON.stringify(reference);
+  const lists: [unknown, string | undefined][] = [[raw.dependencies, undefined]];
+  if (isObject(raw.sources)) {
+    for (const [name, set] of Object.entries(raw.sources)) if (isObject(set)) lists.push([set.dependencies, name]);
+  }
+  for (const [entries, owner] of lists) {
+    // Elide reads a set's type as declared, else inferred from its name (`spec.type ?: inferType(name)`).
+    const declared = owner !== undefined && isObject(raw.sources) && isObject(raw.sources[owner]) ? raw.sources[owner].type : undefined;
+    const ownerIsTest = owner !== undefined && (typeof declared === "string" ? declared === "test" : ["test", "tests"].includes(owner.toLowerCase()));
+    for (const { reference, use, sel } of references(entries)) {
+      if (use && NON_CLASSPATH_USES.has(use)) continue;
+      if ((sel && NON_JVM_SELECTIONS.has(sel)) || owner === "androidTest") continue;
+      const test = (sel !== undefined && TEST_SELECTIONS.has(sel)) || ownerIsTest;
+      const decoded: ProjectReference = { ...reference, test, provided: !test && use === "compileOnly", ...(owner ? { sourceSet: owner } : {}) };
+      const key = JSON.stringify(decoded);
       if (seen.has(key)) continue;
       seen.add(key);
-      references.push(reference);
+      found.push(decoded);
     }
   }
-  return references;
+  return found;
+}
+
+/** Whether some `dependencies` list holds an `annotationProcessor` group with requests. */
+function declaresAnnotationProcessors(raw: Json): boolean {
+  const lists = [raw.dependencies, ...(isObject(raw.sources) ? Object.values(raw.sources).map((set) => (isObject(set) ? set.dependencies : undefined)) : [])];
+  return lists.some((entries) => Array.isArray(entries) && entries.some((entry) =>
+    isObject(entry) && typeTag(entry) === DEPENDENCY_GROUP && kindOf(entry.use) === "annotationProcessor" && Array.isArray(entry.requests) && entry.requests.length > 0));
+}
+
+/** `@type` prefixes and tags of the artifacts an iOS-only project may declare. */
+const IOS_ARTIFACT_TAGS = new Set(["elide.kotlin.Framework", "elide.kotlin.Klib", "elide.kotlin.NativeExecutable", "elide.artifacts.Archive", "elide.artifacts.Sbom"]);
+
+function buildsOnlyIos(artifacts: unknown): boolean {
+  if (!isObject(artifacts)) return true;
+  return Object.values(artifacts).every((artifact) => {
+    const tag = isObject(artifact) ? typeTag(artifact) : "";
+    return tag.startsWith("elide.ios.") || IOS_ARTIFACT_TAGS.has(tag);
+  });
 }
 
 function decodeJars(v: unknown): Record<string, JarArtifact> {
@@ -282,11 +366,12 @@ function decodeAndroid(v: unknown): AndroidSettings | undefined {
   return {
     ...(typeof v.sdk === "string" ? { sdk: v.sdk } : {}),
     ...(v.hilt === true ? { hilt: true } : {}),
+    ...(typeof v.namespace === "string" ? { namespace: v.namespace } : {}),
     compileSdk: v.compileSdk,
     ...(typeof v.minSdk === "number" ? { minSdk: v.minSdk } : {}),
     ...(typeof v.buildTools === "string" ? { buildTools: v.buildTools } : {}),
     device: {
-      ...(typeof device.avd === "string" ? { avd: device.avd } : {}),
+      ...(typeof device.name === "string" ? { avd: device.name } : {}),
       ...(typeof device.systemImage === "string" ? { systemImage: device.systemImage } : {}),
       ...(abi ? { abi } : {}),
       deviceProfile: typeof device.deviceProfile === "string" ? device.deviceProfile : DEFAULT_DEVICE_PROFILE,
@@ -303,7 +388,19 @@ function decodeSourceSet(v: unknown): SourceSet | undefined {
   const rawType = typeof v.type === "string" ? v.type.toLowerCase() : "source";
   const type: SourceSetType =
     rawType === "test" || rawType === "example" || rawType === "other" ? rawType : "source";
-  return { type, paths: strings(v.paths), dependsOn: strings(v.dependsOn), resources: stringMap(v.resources) };
+  const platform = v.platform === "jvm" || v.platform === "ios" || v.platform === "common" ? v.platform : undefined;
+  return { type, ...(platform ? { platform } : {}), paths: strings(v.paths), dependsOn: strings(v.dependsOn), resources: decodeResources(v.resources) };
+}
+
+/** `resources`: a list of paths (`OfString`) and `{ from }` roots, each keyed by itself. */
+function decodeResources(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!Array.isArray(v)) return out;
+  for (const entry of v) {
+    const from = typeof entry === "string" ? entry : !isObject(entry) ? undefined : typeof entry.value === "string" ? entry.value : typeof entry.from === "string" ? entry.from : undefined;
+    if (from !== undefined) out[from] = from;
+  }
+  return out;
 }
 
 function decodeJvmTarget(v: unknown): JvmTarget {
@@ -341,9 +438,11 @@ function decodeKotlinLevelString(s: string): KotlinLevel {
   return { kind: "version", value: s.trim() };
 }
 
-function decodeEngine(v: unknown): string | undefined {
+/** A `toolchain` entry: a version string, `OfString`, or settings with a `version`. */
+function decodeTool(v: unknown): string | undefined {
   if (typeof v === "string") return v;
   if (isObject(v) && typeof v.value === "string") return v.value;
+  if (isObject(v) && typeof v.version === "string") return v.version;
   return undefined;
 }
 
@@ -400,15 +499,19 @@ export function decodeManifest(text: string): Manifest {
     };
   }
 
-  const engines: Record<string, string> = {};
-  if (isObject(raw.toolchain) && isObject(raw.toolchain.engines)) {
-    for (const [k, v] of Object.entries(raw.toolchain.engines)) {
-      const e = decodeEngine(v);
-      if (e !== undefined) engines[k] = e;
+  const toolchain: Record<string, string> = {};
+  if (isObject(raw.toolchain)) {
+    for (const [k, v] of Object.entries(raw.toolchain)) {
+      const version = decodeTool(v);
+      if (version !== undefined) toolchain[k] = version;
     }
   }
 
-  const maven = isObject(raw.dependencies) && isObject(raw.dependencies.maven) ? raw.dependencies.maven : undefined;
+  const resolution = isObject(raw.dependencyResolution) ? raw.dependencyResolution : undefined;
+  const maven = isObject(resolution?.maven) ? resolution.maven : undefined;
+  const ios = isObject(raw.ios);
+  const iosOnly = ios && !isObject(raw.android) && !isObject(raw.jvm) && buildsOnlyIos(raw.artifacts);
+  for (const [name, set] of Object.entries(sources)) set.platform = sourceSetPlatform({ sources, ios, iosOnly }, name);
 
   return {
     name: typeof raw.name === "string" ? raw.name : undefined,
@@ -420,14 +523,15 @@ export function decodeManifest(text: string): Manifest {
     kotlin,
     android: decodeAndroid(raw.android),
     sources,
-    dependencies: {
-      maven: maven ? { localRepository: typeof maven.localRepository === "string" ? maven.localRepository : undefined } : undefined,
-    },
-    toolchain: { engines },
+    dependencies: typeof maven?.localRepository === "string" ? { localRepository: maven.localRepository } : {},
+    toolchain,
+    ios,
+    iosOnly,
+    typesDisabled: (isObject(raw.dev) && raw.dev.types === false) || (isObject(raw.flags) && raw.flags.types === false),
     workspaceMembers: isObject(raw.workspace) ? strings(raw.workspace.members) : [],
-    projectReferences: decodeProjectReferences(maven),
+    projectReferences: decodeProjectReferences(raw),
     jars: decodeJars(raw.artifacts),
     androidTargets: decodeAndroidTargets(raw.artifacts),
-    ...(Array.isArray(maven?.processors) && maven.processors.length > 0 ? { hasAnnotationProcessors: true } : {}),
+    ...(declaresAnnotationProcessors(raw) ? { hasAnnotationProcessors: true } : {}),
   };
 }

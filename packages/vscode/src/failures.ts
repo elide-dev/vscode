@@ -35,9 +35,12 @@ export function androidFailureActions(projects: readonly ElideProject[], failure
 
 /**
  * Tell the user an Elide run failed, in Elide's own words, and log the same line to the Elide output channel. The
- * run's whole output is in a terminal, which `reveal` brings forward.
+ * run's whole output is in a terminal, which `reveal` brings forward; `report` is the report page it wrote, if any.
  */
-export function showElideFailure(ui: ElideUi, failure: ElideFailure, fallback: string, reveal: () => void, actions: readonly FailureAction[] = []): void {
+export function showElideFailure(
+  ui: ElideUi, failure: ElideFailure, fallback: string, reveal: () => void, actions: readonly FailureAction[] = [], report?: string,
+): void {
+  if (report) actions = [...actions, { label: "Open Report", run: async () => void (await vscode.env.openExternal(vscode.Uri.file(report))) }];
   const message = elideFailureMessage(failure, fallback);
   ui.log(message);
   void vscode.window.showErrorMessage(message, ...actions.map((action) => action.label), SHOW_TERMINAL).then((pick) => {

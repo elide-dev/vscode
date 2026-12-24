@@ -4,7 +4,6 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import {
   ElideFailureReport,
-  LineSplitter,
   elideInvocationArgs,
   elideInvocationOptionsFrom,
   elideStringArrayFrom,
@@ -199,25 +198,131 @@ export async function resolveAttachType(settings: ElideConfig, folder: vscode.Wo
  */
 export function launchWithJdwp(launch: JdwpLaunch, ui: ElideUi, sessions: Map<string, ChildProcess>): JdwpSession {
   warnSymlinkedFolder(launch.folder, launch.attachType);
-  const writeEmitter = new vscode.EventEmitter<string>();
-  const closeEmitter = new vscode.EventEmitter<number | void>();
   const { promise: exit, resolve: settle } = Promise.withResolvers<number | null>();
   // What Elide said before the JVM listened, in case it never does.
   const report = new ElideFailureReport();
   let child: ChildProcess | undefined;
   let attached = false;
+  let attachment: vscode.Disposable | undefined;
+
+  const run = spawnInPseudoterminal({
+    name: launch.name,
+    bin: launch.dist,
+    argv: launch.argv,
+    cwd: launch.cwd,
+    env: launch.env,
+    onSpawn: (spawned) => { child = spawned; },
+    onLine: (line, stderr) => {
+      launch.onLine?.(line, stderr);
+      if (!attached) report.line(line);
+      if (attached || run.closed() || !child) return true;
+      const match = JDWP_BANNER.exec(line);
+      if (!match?.[1]) return true;
+      attached = true;
+      attachment = attach(Number(match[1]), launch, child, ui, sessions);
+      return true;
+    },
+    onCancel: () => {
+      attachment?.dispose();
+      settle(null);
+    },
+    onError: () => {
+      attachment?.dispose();
+      settle(null);
+      debugRunsEnded.fire();
+    },
+    onClose: (code, cancelled) => {
+      attachment?.dispose();
+      if (!attached && !cancelled) {
+        const failure = report.failure;
+        showElideFailure(ui, failure, `the debug run exited with code ${code ?? "signal"} before opening a JDWP port.`,
+          () => run.terminal.show(), launch.failureActions?.(failure));
+      }
+      settle(code);
+      debugRunsEnded.fire();
+    },
+  });
+  run.terminal.show(true);
+  return { exit, cancel: run.cancel };
+}
+
+/** A process {@link spawnInPseudoterminal} runs in a terminal of its own. */
+export interface PseudoterminalProcess {
+  /** Title of the terminal. */
+  name: string;
+  bin: string;
+  argv: readonly string[];
+  cwd: string;
+  env?: Readonly<Record<string, string>>;
+  /** The process, once the terminal opened and started it. */
+  onSpawn?: (child: ChildProcess) => void;
+  /**
+   * Every complete output line, as it arrives; `false` keeps it out of the terminal. Output is echoed as it arrives,
+   * so only a line held back because it starts with a record separator (`\x1e`) can still be suppressed.
+   */
+  onLine?: (line: string, stderr: boolean) => boolean;
+  /** The terminal was closed, or {@link PseudoterminalRun.cancel} called, and the process ended. */
+  onCancel?: () => void;
+  /** The process could not be started or failed; not called after a cancel. */
+  onError?: (error: Error) => void;
+  /** The process exited; `cancelled` when that followed a cancel. */
+  onClose?: (code: number | null, cancelled: boolean) => void;
+}
+
+export interface PseudoterminalRun {
+  terminal: vscode.Terminal;
+  /** End the process and close the terminal. */
+  cancel(): void;
+  /** Whether the process ended or was cancelled. */
+  closed(): boolean;
+}
+
+/** Echoes one stream raw while also handing complete lines to a hook that may suppress record lines. */
+class EchoedLines {
+  private line = "";
+  private echoed = 0;
+
+  constructor(private readonly write: (text: string) => void, private readonly onLine: (line: string) => boolean) {}
+
+  push(chunk: string): void {
+    const parts = chunk.split("\n");
+    const rest = parts.pop()!;
+    for (const part of parts) this.complete(this.line + part);
+    this.line = parts.length > 0 ? rest : this.line + rest;
+    if (this.line.length > this.echoed && !this.line.startsWith("\x1e")) {
+      this.write(this.line.slice(this.echoed));
+      this.echoed = this.line.length;
+    }
+  }
+
+  flush(): void {
+    if (this.line) this.complete(this.line, "");
+  }
+
+  private complete(full: string, end = "\r\n"): void {
+    const line = full.endsWith("\r") ? full.slice(0, -1) : full;
+    if (this.onLine(line)) this.write(line.slice(Math.min(this.echoed, line.length)) + end);
+    else if (this.echoed > 0) this.write(end);
+    this.line = "";
+    this.echoed = 0;
+  }
+}
+
+/** Run Elide in a pseudoterminal: its output echoed, its stdin from the terminal, ended when the terminal closes. */
+export function spawnInPseudoterminal(launch: PseudoterminalProcess): PseudoterminalRun {
+  const writeEmitter = new vscode.EventEmitter<string>();
+  const closeEmitter = new vscode.EventEmitter<number | void>();
+  let child: ChildProcess | undefined;
   let closed = false;
   let cancelled = false;
-  let attachment: vscode.Disposable | undefined;
 
   const cancel = () => {
     if (closed) return;
     cancelled = true;
     closed = true;
-    attachment?.dispose();
     if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) killProcessTree(child.pid, "SIGTERM");
     closeEmitter.fire();
-    settle(null);
+    launch.onCancel?.();
   };
 
   const pty: vscode.Pseudoterminal = {
@@ -225,59 +330,40 @@ export function launchWithJdwp(launch: JdwpLaunch, ui: ElideUi, sessions: Map<st
     onDidClose: closeEmitter.event,
     open: () => {
       if (closed || child) return;
-      writeEmitter.fire(`\x1b[2m$ elide ${launch.argv.join(" ")}\x1b[0m\r\n`);
-      child = spawn(launch.dist, launch.argv, {
+      const write = (text: string) => writeEmitter.fire(text);
+      write(`\x1b[2m$ elide ${launch.argv.join(" ")}\x1b[0m\r\n`);
+      child = spawn(launch.bin, launch.argv, {
         cwd: launch.cwd,
         env: { ...process.env, ...launch.env },
         stdio: ["pipe", "pipe", "pipe"],
         detached: process.platform !== "win32",
       });
-      const onLine = (line: string, stderr: boolean) => {
-        launch.onLine?.(line, stderr);
-        if (!attached) report.line(line);
-        if (attached || closed || !child) return;
-        const match = JDWP_BANNER.exec(line);
-        if (!match?.[1]) return;
-        attached = true;
-        attachment = attach(Number(match[1]), launch, child, ui, sessions);
-      };
-      const splitters = {
-        stdout: new LineSplitter((line) => onLine(line, false)),
-        stderr: new LineSplitter((line) => onLine(line, true)),
-      };
-      const onChunk = (text: string, stderr: boolean) => {
-        writeEmitter.fire(text.replace(/\r?\n/g, "\r\n"));
-        splitters[stderr ? "stderr" : "stdout"].push(text);
+      launch.onSpawn?.(child);
+      const streams = {
+        stdout: new EchoedLines(write, (line) => launch.onLine?.(line, false) ?? true),
+        stderr: new EchoedLines(write, (line) => launch.onLine?.(line, true) ?? true),
       };
       // Decoded per stream, so a character split across two reads (Elide's `✓`) is not mangled.
-      child.stdout?.setEncoding("utf8").on("data", (chunk: string) => onChunk(chunk, false));
-      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => onChunk(chunk, true));
+      child.stdout?.setEncoding("utf8").on("data", (chunk: string) => streams.stdout.push(chunk));
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => streams.stderr.push(chunk));
+      child.stdin?.on("error", () => { /* The process is gone; its close event reports it. */ });
       let spawnFailed = false;
       child.once("error", (e) => {
         closed = true;
-        attachment?.dispose();
         if (cancelled) return;
         spawnFailed = child?.pid === undefined;
-        writeEmitter.fire(`\r\n\x1b[31mFailed to start elide: ${e.message}\x1b[0m\r\n`);
+        write(`\r\n\x1b[31mFailed to start elide: ${e.message}\x1b[0m\r\n`);
         closeEmitter.fire(1);
-        settle(null);
-        debugRunsEnded.fire();
+        launch.onError?.(e);
       });
       child.once("close", (code) => {
         // A process that never started still closes (with a negative errno); the error above reported it.
         if (spawnFailed) return;
         closed = true;
-        attachment?.dispose();
-        splitters.stdout.flush();
-        splitters.stderr.flush();
-        writeEmitter.fire(`\r\n\x1b[2m[elide exited with code ${code ?? "signal"}]\x1b[0m\r\n`);
-        if (!attached && !cancelled) {
-          const failure = report.failure;
-          showElideFailure(ui, failure, `the debug run exited with code ${code ?? "signal"} before opening a JDWP port.`,
-            () => terminal.show(), launch.failureActions?.(failure));
-        }
-        settle(code);
-        debugRunsEnded.fire();
+        streams.stdout.flush();
+        streams.stderr.flush();
+        write(`\r\n\x1b[2m[elide exited with code ${code ?? "signal"}]\x1b[0m\r\n`);
+        launch.onClose?.(code, cancelled);
       });
     },
     close: cancel,
@@ -287,11 +373,7 @@ export function launchWithJdwp(launch: JdwpLaunch, ui: ElideUi, sessions: Map<st
   };
 
   const terminal = vscode.window.createTerminal({ name: launch.name, pty });
-  terminal.show(true);
-  return {
-    exit,
-    cancel,
-  };
+  return { terminal, cancel, closed: () => closed };
 }
 
 function attach(port: number, launch: JdwpLaunch, child: ChildProcess, ui: ElideUi, sessions: Map<string, ChildProcess>): vscode.Disposable {

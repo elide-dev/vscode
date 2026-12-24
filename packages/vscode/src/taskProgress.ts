@@ -5,9 +5,12 @@ import {
   ElideFailureReport,
   LineSplitter,
   observeCommands,
+  parseReportHint,
+  renderElideRecord,
   type CommandObserver,
   type ElideFailure,
   type ElideRecord,
+  type ReportHint,
   type TimelineNode,
 } from "@elide/ide-core";
 import * as vscode from "vscode";
@@ -24,7 +27,13 @@ interface TaskCommand {
 interface TaskFailure {
   exitCode: number | undefined;
   failure: ElideFailure;
+  /** What the process wrote to stderr, as text (records as what they render to), up to a limit. */
+  stderr: string;
+  /** The last `Report:` line the process printed, wherever it came. */
+  reportHint?: ReportHint;
 }
+
+const STDERR_LIMIT = 64 * 1024;
 
 interface Launch {
   name: string;
@@ -111,6 +120,13 @@ export class ElideTaskProgress implements vscode.Disposable {
     let pid: number | undefined;
     let ended = false;
     const report = new ElideFailureReport();
+    let stderr = "";
+    // The `Report:` line comes last, past the limit on long runs.
+    let reportHint: ReportHint | undefined;
+    const capture = (text: string) => {
+      reportHint = parseReportHint(text) ?? reportHint;
+      if (stderr.length < STDERR_LIMIT) stderr += `${text}\n`;
+    };
     const started = performance.now();
     const handshake = setTimeout(() => socket.destroy(), 5_000);
     const cancel = () => {
@@ -125,7 +141,7 @@ export class ElideTaskProgress implements vscode.Disposable {
       if (pid !== undefined) this.cancelled.delete(pid);
       observer?.end(outcome);
       operation?.end(outcome.aborted ? "cancelled" : outcome.exitCode === 0 ? "succeeded" : "failed");
-      if (!outcome.aborted && outcome.exitCode !== 0) launch?.onFailure?.({ exitCode: outcome.exitCode ?? undefined, failure: report.failure });
+      if (!outcome.aborted && outcome.exitCode !== 0) launch?.onFailure?.({ exitCode: outcome.exitCode ?? undefined, failure: report.failure, stderr, ...(reportHint ? { reportHint } : {}) });
     };
     const lines = new LineSplitter((line) => {
       let message: RunnerMessage;
@@ -149,11 +165,13 @@ export class ElideTaskProgress implements vscode.Disposable {
       if (ended) return;
       switch (message.type) {
         case "record":
+          for (const text of renderElideRecord(message.record)) capture(text);
           report.record(message.record);
           observer?.record?.(message.record);
           break;
         case "line": {
           const text = stripVTControlCharacters(message.text);
+          if (message.stderr) capture(text);
           report.line(text);
           observer?.line?.(text, message.stderr);
           break;

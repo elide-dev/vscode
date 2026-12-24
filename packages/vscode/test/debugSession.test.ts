@@ -240,3 +240,67 @@ test("JDWP cancellation and same-name launches keep debugger ownership isolated"
   expect(result.stderr).toBe("");
   expect(result.status).toBe(0);
 });
+
+test("the guest debugger connects to a metadata record split across stderr chunks and never echoes it", () => {
+  const source = new URL("../src/", import.meta.url).pathname;
+  const result = spawnSync(process.execPath, ["--eval", `
+    import assert from "node:assert/strict";
+    import { EventEmitter } from "node:events";
+    import { PassThrough } from "node:stream";
+    import * as childProcess from "node:child_process";
+    import * as core from "@elide/ide-core";
+    import { mock } from "bun:test";
+    const source = ${JSON.stringify(source)};
+    const children = [], written = [];
+    let factory;
+    class DebugAdapterServer {
+      constructor(port, host) { this.port = port; this.host = host; }
+    }
+    mock.module("@elide/ide-core", () => ({ ...core, resolveElideDistribution: () => ({ bin: "elide" }), killProcessTree() {} }));
+    mock.module("vscode", () => ({
+      DebugAdapterServer,
+      Uri: { file: (fsPath) => ({ fsPath }) },
+      EventEmitter: class {
+        listeners = [];
+        event = (listener) => { this.listeners.push(listener); return { dispose() {} }; };
+        fire(value) { for (const listener of this.listeners) listener(value); }
+      },
+      window: {
+        createTerminal: ({ pty }) => {
+          pty.onDidWrite((text) => written.push(text));
+          return { show: () => pty.open() };
+        },
+      },
+      workspace: { getWorkspaceFolder: () => undefined },
+      commands: { registerCommand: () => ({ dispose() {} }) },
+      debug: {
+        registerDebugConfigurationProvider: () => ({ dispose() {} }),
+        registerDebugAdapterDescriptorFactory: (_type, registered) => { factory = registered; return { dispose() {} }; },
+        onDidTerminateDebugSession: () => ({ dispose() {} }),
+      },
+    }));
+    mock.module("node:child_process", () => ({ ...childProcess, spawn: () => {
+      const child = new EventEmitter();
+      Object.assign(child, { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), pid: 4321, exitCode: null, signalCode: null });
+      children.push(child);
+      return child;
+    } }));
+    mock.module(source + "config.js", () => ({ configuredInvocation() {}, readConfig: () => ({}) }));
+    mock.module(source + "tasks.js", () => ({ executeElideTask() {} }));
+    mock.module(source + "jetbrains.js", () => ({ isJetBrainsDebugger() {}, jetBrainsDebuggerType() {}, jetBrainsExtension() {}, notifyKotlinSetupPending() {}, pendingKotlinSetup: async () => undefined }));
+    // Load only after installing the VS Code and child-process module mocks.
+    const { registerGuestDebug } = await import(source + "guestDebug.ts");
+    registerGuestDebug({ subscriptions: [] }, { projects: [] });
+    const session = { id: "s", name: "Debug a.ts", configuration: { type: "elide-guest", request: "launch", program: "/app/a.ts", cwd: "/app" } };
+    const descriptor = factory.createDebugAdapterDescriptor(session);
+    children.at(-1).stderr.write("\\x1eELIDE_DEB");
+    children.at(-1).stderr.write('UGGER {"version":1,"event":"listening","mode":"dap","host":"127.0.0.1","port":4999}\\n');
+    const server = await descriptor;
+    assert.ok(server instanceof DebugAdapterServer);
+    assert.equal(server.port, 4999);
+    assert.ok(!written.join("").includes("ELIDE_DEBUGGER"), "the metadata record is not echoed");
+  `], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", timeout: 20_000 });
+  expect(result.error).toBeUndefined();
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+});

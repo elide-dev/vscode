@@ -19,7 +19,8 @@ import { buildTasksOf, unqualifiedTaskName, type BuildTaskInfo } from "./buildTa
 import { ElideCli, MANIFEST_NAME, isLockfileCurrent, type ClasspathQuery, type RunOptions } from "./elide.js";
 import { resolveJdk, type Jdk, type ResolveJdkOptions } from "./jdk.js";
 import { DEFAULT_LIBRARIES_ROOT, libraryFor, type LibraryModel } from "./libraries.js";
-import { effectiveType, type AndroidArtifactKind, type Manifest, type SourceSet, type SourceSetType } from "./manifest.js";
+import { effectiveType, sourceSetPlatform, type AndroidArtifactKind, type Manifest, type SourceSet, type SourceSetType } from "./manifest.js";
+import { outputRoot } from "./outputs.js";
 import { collectContentRoots, isPathUnder, normalizePath, selectsKotlinSources } from "./sourceRoots.js";
 import {
   ArtifactIndex,
@@ -34,7 +35,7 @@ import {
 export type { LibraryModel } from "./libraries.js";
 
 export type SourceRootKind = "source" | "test" | "resource" | "test-resource";
-export type DependencyScope = "compile" | "test";
+export type DependencyScope = "compile" | "test" | "provided";
 
 export interface ContentRootModel {
   path: string;
@@ -92,6 +93,8 @@ export interface ProjectModel {
   members: string[];
   /** Root of the workspace this project is a member of; absent for a workspace root or a standalone project. */
   workspaceRoot?: string;
+  /** `dev.types = false` or `flags { types = false }`: editor types are not kept current automatically. */
+  typesDisabled?: boolean;
   /** What this project builds for Android; absent unless its manifest declares an `android` block. */
   android?: AndroidProjectModel;
 }
@@ -247,15 +250,20 @@ export async function buildProjectModels(cli: ElideCli, manifest: Manifest, opts
   const projects: ProjectSpec[] = [{ name: projectName(manifest, root), root, cli, manifest }, ...members];
 
   // JSON exports declarations, not resolved conventions. The IDE export resolves all members in one invocation.
+  // Only JVM source sets become modules: iOS and common ones build through Kotlin/Native, which the editor's model
+  // does not cover.
   opts.onProgress?.("Resolving source sets");
   const resolvedSources = await cli.workspaceSources(run);
-  if (resolvedSources) {
-    for (const project of projects) {
-      // The CLI canonicalizes its workspace; keep editor paths lexical but match the same physical project.
-      const sources = resolvedSources.get(project.root) ?? resolvedSources.get(normalizePath(realpathSync(project.root)));
-      if (!sources) throw new Error(`Resolved source export does not contain project ${project.root}`);
-      project.manifest = { ...project.manifest, sources };
+  for (const project of projects) {
+    // The CLI canonicalizes its workspace; keep editor paths lexical but match the same physical project.
+    const exported = resolvedSources.get(project.root) ?? resolvedSources.get(normalizePath(realpathSync(project.root)));
+    if (!exported) throw new Error(`Resolved source export does not contain project ${project.root}`);
+    const sources: Record<string, SourceSet> = {};
+    for (const [name, set] of Object.entries(exported)) {
+      const platform = sourceSetPlatform(project.manifest, name);
+      if (platform === "jvm") sources[name] = { ...set, platform };
     }
+    project.manifest = { ...project.manifest, sources };
   }
 
   const manifests = projects.map((p) => path.join(p.root, MANIFEST_NAME));
@@ -282,7 +290,7 @@ export async function buildProjectModels(cli: ElideCli, manifest: Manifest, opts
     elideVersion,
     // Members resolve into the root's repository, so the layout library names are read against is the root's.
     libraries: new LibraryRegistry(
-      normalizePath(path.resolve(root, manifest.dependencies.maven?.localRepository ?? DEFAULT_LIBRARIES_ROOT)),
+      normalizePath(path.resolve(root, manifest.dependencies.localRepository ?? DEFAULT_LIBRARIES_ROOT)),
       opts.exists,
     ),
     artifacts: new ArtifactIndex(projects),
@@ -396,6 +404,7 @@ async function queryProject(project: ProjectSpec, ctx: BuildContext, progress?: 
   const warnings: string[] = [];
 
   const sets = Object.entries(manifest.sources)
+    .filter(([setName]) => sourceSetPlatform(manifest, setName) === "jvm")
     .map(([setName, set]) => ({ setName, set, kind: effectiveType(setName, set) }))
     .filter((s): s is typeof s & { kind: Exclude<SourceSetType, "other"> } => s.kind !== "other");
 
@@ -430,11 +439,14 @@ async function queryProject(project: ProjectSpec, ctx: BuildContext, progress?: 
   }
   const classpaths = new Map<string, string[]>();
   const runtimeClasspaths = new Map<string, string[]>();
-  for (const { setName } of sets) {
-    classpaths.set(setName, answers.get(`${setName}:compile`)!);
-    const runtime = answers.get(`${setName}:runtime`);
-    if (runtime) runtimeClasspaths.set(setName, runtime);
-  }
+  const read = () => {
+    for (const { setName } of sets) {
+      classpaths.set(setName, answers.get(`${setName}:compile`)!);
+      const runtime = answers.get(`${setName}:runtime`);
+      if (runtime) runtimeClasspaths.set(setName, runtime);
+    }
+  };
+  read();
   // `R` on disk is not `R` recorded: a build stopped after compiling it, or build state lost since, leaves the classes
   // in place while the platform query lists none of them. An artifact whose `R` no source set was given is generated
   // again (a cached no-op when the classes are current), and the platform asked anew once it has been.
@@ -456,6 +468,12 @@ async function queryProject(project: ProjectSpec, ctx: BuildContext, progress?: 
       : need.libraries ? `Unpacking Android libraries: ${name}` : `Generating Android resource identifiers: ${name}`);
   }
   const failed = await ctx.prepare(project, need);
+  // Before `android-libraries` has a tree, `elide classpath` names the exploded archives under `.dev/android`;
+  // once it has run they live in its tree, so the answers read before it are stale.
+  if (need.libraries && failed.libraries === undefined) {
+    for (const [query, entries] of await cli.classpaths(queries, run)) answers.set(query, entries);
+    read();
+  }
   if (failed.libraries !== undefined) {
     warnings.push(
       `Could not unpack the project's published Android libraries (elide build ${ANDROID_LIBRARIES_TASK}): ${failed.libraries instanceof Error ? failed.libraries.message : String(failed.libraries)}. Their classes resolve once the project is built.`,
@@ -508,7 +526,12 @@ async function queryProject(project: ProjectSpec, ctx: BuildContext, progress?: 
   }
 
   step?.(`Resolving JDK: ${name}`);
-  const jdk = await resolveJdk(manifest, cli.dist, opts.jdk);
+  // The toolchain's JDK, when it reports a runnable one; a CLI that cannot say is no reason to fail the sync.
+  const toolchain = opts.jdk?.override ? undefined : await cli.toolchainJdk(run).catch((e: unknown) => {
+    if (run.signal?.aborted) throw e;
+    return undefined;
+  });
+  const jdk = await resolveJdk(manifest, cli.dist, { ...opts.jdk, ...(toolchain?.runnable ? { toolchain: toolchain.home } : {}) });
   let compilesKotlin = false;
   for (const { set } of sets) {
     compilesKotlin = await selectsKotlinSources(cli.projectRoot, set.paths);
@@ -593,9 +616,10 @@ function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: Bui
         excludedPatterns: crPath === root ? [...EXCLUDED_AT_ROOT] : [],
       });
     }
-    // Processor outputs are source roots, but kapt stubs are not: importing stubs duplicates user declarations.
-    for (const generator of ["java", "kapt"]) {
-      const generated = normalizePath(path.join(root, ".dev", "jvm", "generated-sources", setName, generator));
+    // Processor outputs are source roots, but kapt stubs are not: importing stubs duplicates user declarations. javac
+    // writes the first under `compile-java-<set>`'s tree, kapt the second under `compile-kotlin-<set>`'s.
+    for (const [generator, compiler] of [["java", "java"], ["kapt", "kotlin"]] as const) {
+      const generated = normalizePath(path.join(outputRoot(root, `compile-${compiler}-${setName}`), "jvm", "generated-sources", setName, generator));
       if (fileExists(generated)) contentRoots.push({
         path: generated,
         sourceRoots: [{ path: generated, kind: sourceKind }],
@@ -729,6 +753,7 @@ function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: Bui
       entrypoints,
       warnings,
       members: [],
+      ...(manifest.typesDisabled ? { typesDisabled: true } : {}),
       ...(android ? { android } : {}),
     },
     artifacts,
@@ -759,10 +784,15 @@ function apkDeviceTargets(tasks: readonly BuildTaskInfo[], artifact: string, ins
  */
 function wireProjectDependencies(projects: readonly ResolvedProject[]): void {
   const byName = new Map(projects.map((p) => [p.spec.name, p]));
-  const wire = (consumer: ModuleModel, target: ResolvedProject, sourceSets: readonly string[], scope: DependencyScope) => {
+  /** `narrow`: the dependency is only on the compile path, also when a resolved classpath already wired it. */
+  const wire = (consumer: ModuleModel, target: ResolvedProject, sourceSets: readonly string[], scope: DependencyScope, narrow = false) => {
     for (const module of target.model.modules) {
       if (module === consumer || !sourceSets.includes(module.sourceSet)) continue;
-      if (consumer.moduleDeps.some((d) => d.project === target.model.root && d.module === module.name)) continue;
+      const existing = consumer.moduleDeps.find((d) => d.project === target.model.root && d.module === module.name);
+      if (existing) {
+        if (narrow && existing.scope === "compile") existing.scope = "provided";
+        continue;
+      }
       consumer.moduleDeps.push({ project: target.model.root, module: module.name, scope, exported: true });
     }
   };
@@ -796,17 +826,26 @@ function wireProjectDependencies(projects: readonly ResolvedProject[]): void {
   }
 
   for (const project of projects) {
-    for (const reference of project.spec.manifest.projectReferences) {
+    const references = project.spec.manifest.projectReferences;
+    for (const reference of references) {
       const target = byName.get(reference.project);
       if (!target) {
         // the CLI rejects an unresolvable reference when a build is configured; the model simply carries none
-        project.model.warnings.push(`References unknown workspace project '${reference.project}'.`);
+        const warning = `References unknown workspace project '${reference.project}'.`;
+        if (!project.model.warnings.includes(warning)) project.model.warnings.push(warning);
         continue;
       }
       const sourceSets = referencedSourceSets(target.spec.manifest, reference.artifact);
+      const scope: DependencyScope = reference.test ? "test" : reference.provided ? "provided" : "compile";
       for (const consumer of project.model.modules) {
-        const applies = reference.test ? consumer.kind === "test" : consumer.kind === "source" || consumer.kind === "example";
-        if (applies) wire(consumer, target, sourceSets, reference.test ? "test" : "compile");
+        const applies = reference.sourceSet !== undefined
+          ? consumer.sourceSet === reference.sourceSet
+          : reference.test ? consumer.kind === "test" : consumer.kind === "source" || consumer.kind === "example";
+        if (!applies) continue;
+        // A compile-only reference stays one unless the same set also declares it for its runtime.
+        const narrow = reference.provided && !references.some((other) => other !== reference && other.project === reference.project &&
+          other.artifact === reference.artifact && !other.provided && !other.test && other.sourceSet === reference.sourceSet);
+        wire(consumer, target, sourceSets, scope, narrow);
       }
     }
   }

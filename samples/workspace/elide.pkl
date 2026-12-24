@@ -19,10 +19,6 @@ workspace {
 // a version; a member that names a *different* version fails the build rather than being aligned
 // silently.
 dependencies {
-  maven {
-    packages {
-      "com.google.guava:guava:33.4.8-jre"
-      "org.apache.commons:commons-lang3:3.17.0"
-    }
-  }
+  "maven:com.google.guava:guava:33.4.8-jre"
+  "maven:org.apache.commons:commons-lang3:3.17.0"
 }

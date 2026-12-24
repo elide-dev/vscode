@@ -3,11 +3,11 @@
  * JetBrains Kotlin LSP import → hovers/diagnostics, then manifest-change resync, tasks, and JDWP debugging.
  */
 import assert from "node:assert/strict";
-import { execFileSync, execSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { compareElideVersions, parseElideVersion, resolveElideDistribution } from "@elide/ide-core";
+import { resolveElideDistribution } from "@elide/ide-core";
 import * as vscode from "vscode";
 import type { ElideExtensionApi as ElideApi } from "../../src/extension.js";
 import { runObservedElide } from "../../src/tasks.js";
@@ -112,7 +112,7 @@ export async function run(): Promise<void> {
   }, 60_000, 10);
   const manifest = path.join(sample, "elide.pkl");
   // The version comes from the `versions.pkl` the manifest imports (runner.ts).
-  appendFileSync(manifest, `\ndependencies {\n    maven {\n        packages {\n            "com.google.guava:guava:\\(versions.guava)"\n        }\n    }\n}\n`);
+  appendFileSync(manifest, `\ndependencies {\n    "maven:com.google.guava:guava:\\(versions.guava)"\n}\n`);
   log(`edited elide.pkl ${manual.running ? "while a sync ran" : "right after a sync ended"}; waiting for resync with guava`);
   // The sync the edit interrupted, or one it raced, may model guava from its classpath query before a sync installs it.
   const withGuava = await waitFor("guava with its sources in workspace.json", () => {
@@ -192,8 +192,9 @@ export async function run(): Promise<void> {
     },
     30_000,
   );
+  // Tasks run through the progress runner: `[runner, port, secret, name, bin, ...argv]`.
   assert.deepEqual(
-    (configuredTest.execution as vscode.ProcessExecution).args,
+    (configuredTest.execution as vscode.ProcessExecution).args.slice(5),
     ["test", "-f", "ci", "--bail=2", "--reporter=console"],
     "settings reach the provided task's argv",
   );
@@ -351,17 +352,9 @@ export async function run(): Promise<void> {
   log("test explorer ok");
 
   // 4f'. Coverage: with a JaCoCo XML report requested, a run with coverage publishes the JVM coverage of the main
-  //      source, where `main` is never called by the test and `greeting` is. Elide 1.6 moved the setting from
-  //      `testing.coverage` to a top-level `coverage` block.
+  //      source, where `main` is never called by the test and `greeting` is.
   const manifestSource = readFileSync(manifest, "utf8");
-  const elideVersion = parseElideVersion(execFileSync(realElide, ["--version"], { encoding: "utf8" }));
-  const legacyCoverage = elideVersion !== undefined && compareElideVersions(elideVersion, { major: 1, minor: 6, patch: 0 }) < 0;
-  appendFileSync(
-    manifest,
-    legacyCoverage
-      ? `\ntesting {\n    coverage {\n        jvm {\n            reports {\n                import("elide:Jvm.pkl").xmlReport()\n            }\n        }\n    }\n}\n`
-      : `\ncoverage {\n    jvm {\n        reports {\n            import("elide:Coverage.pkl").xmlReport()\n        }\n    }\n}\n`,
-  );
+  appendFileSync(manifest, `\ncoverage {\n    jvm {\n        reports {\n            import("elide:coverage.pkl").xmlReport()\n        }\n    }\n}\n`);
   const covered = await waitFor(
     "coverage of Main.kt published",
     async () => {
@@ -393,8 +386,8 @@ export async function run(): Promise<void> {
   const entrypoints = await childrenOf("Entrypoints");
   assert.deepEqual(entrypoints.map((n) => [n.label, n.args]), [["sample.MainKt", []]], "the manifest's jvm.main entrypoint");
   const taskNodes = await childrenOf("Tasks");
-  assert.deepEqual(taskNodes.map((n) => n.label), ["build", "test", "install", "Build targets"]);
-  const targetRows = (await explorer.getChildren(taskNodes[3])) as { kind: string; label: string; group?: string; debuggable?: boolean }[];
+  assert.deepEqual(taskNodes.map((n) => n.label), ["build", "test", "check", "install", "Build targets"]);
+  const targetRows = (await explorer.getChildren(taskNodes[4])) as { kind: string; label: string; group?: string; debuggable?: boolean }[];
   const targets = targetRows.filter((n) => n.kind === "buildTarget");
   assert.ok(targetRows.every((n) => n.kind === "buildTarget"), `flat standalone targets, got ${JSON.stringify(targetRows)}`);
   assert.ok(targets.some((n) => n.label === "index-local"), "undescribed targets are not hidden in a separate group");
@@ -665,36 +658,34 @@ export async function run(): Promise<void> {
     log("manifest error located and cleared");
   }
 
-  // 7. An Elide older than the extension's minimum warns the user, and the sync still completes against it.
+  // 7. An Elide older than 1.7 (it rejects `info --json`) fails the sync with the version floor.
   const stubHome = path.join(tmpdir(), `elide-old-${process.pid}`);
   mkdirSync(path.join(stubHome, "bin"), { recursive: true });
   writeFileSync(
     path.join(stubHome, "bin", "elide"),
-    `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "1.4.0+stub"; exit 0; fi\nexec ${realElide} "$@"\n`,
+    `#!/bin/sh\nif [ "$1" = "info" ]; then echo "error: unexpected argument '--json' found" >&2; exit 2; fi\nexec ${realElide} "$@"\n`,
     { mode: 0o755 },
   );
   // The extension host shares this `vscode` module object with the extension, so the notification is only
   // observable by standing in for the API while the sync runs.
-  const windowApi: { showWarningMessage: unknown } = vscode.window;
-  const warnings: string[] = [];
-  const realWarn = windowApi.showWarningMessage;
-  windowApi.showWarningMessage = (message: string) => {
-    warnings.push(message);
+  const errors: string[] = [];
+  errorApi.showErrorMessage = (message: string) => {
+    errors.push(message);
     return Promise.resolve(undefined);
   };
   try {
     await vscode.workspace.getConfiguration("elide").update("home", stubHome, vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand("elide.sync");
     assert.ok(
-      warnings.some((w) => w.includes("1.4.0+stub") && w.includes("1.5.0")),
-      `outdated Elide warning shown, got ${JSON.stringify(warnings)}`,
+      errors.some((w) => w.includes("Elide 1.7.0 or newer is required (found an older release).")),
+      `version floor error shown, got ${JSON.stringify(errors)}`,
     );
   } finally {
-    windowApi.showWarningMessage = realWarn;
+    errorApi.showErrorMessage = realError;
     await vscode.workspace.getConfiguration("elide").update("home", originalHome, vscode.ConfigurationTarget.Global);
     rmSync(stubHome, { recursive: true, force: true });
   }
-  log("outdated Elide warning ok");
+  log("version floor error ok");
 
   log("ALL CHECKS PASSED");
 }

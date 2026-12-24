@@ -1,5 +1,5 @@
 amends "elide:project.pkl"
-import "elide:Sources.pkl" as Sources
+import "elide:sources.pkl" as Sources
 
 name = "ktjvm-sample"
 

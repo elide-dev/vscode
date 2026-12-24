@@ -93,7 +93,7 @@ describe("decoded Android manifest", () => {
   const manifest = decodeManifest(
     JSON.stringify({
       name: "android-library-smoke",
-      android: { compileSdk: 36, minSdk: 30, device: { avd: "smoke", abi: "x86_64" } },
+      android: { namespace: "dev.elide.smoke", compileSdk: 36, minSdk: 30, device: { name: "smoke", abi: "x86_64" } },
       artifacts: {
         app: { "@type": "elide.android.AndroidApk", name: "smoke.apk", release: false },
         minified: { "@type": "elide.android.AndroidApk", name: "smoke-minified.apk", minify: true },
@@ -108,6 +108,7 @@ describe("decoded Android manifest", () => {
 
   test("the android block carries the SDK levels and the virtual device", () => {
     expect(manifest.android).toEqual({
+      namespace: "dev.elide.smoke",
       compileSdk: 36,
       minSdk: 30,
       device: { avd: "smoke", abi: "x86_64", deviceProfile: "pixel_6" },
@@ -377,6 +378,11 @@ describe("explodedAndroidLibrary", () => {
     expect(explodedAndroidLibrary("/p/.dev/artifacts/ui.aar")).toBeUndefined();
     expect(explodedAndroidLibrary("/p/.dev/android/libraries/core/classes.jar")).toBeUndefined();
   });
+
+  test("an archive exploded into the tree of `android-libraries` keeps its coordinate and project root", () => {
+    expect(explodedAndroidLibrary("/p/.dev/out/android-libraries/trees/t0123456789abcdef01234567/android/libraries/androidx/core/core/1.13.0/classes.jar"))
+      .toMatchObject({ root: "/p", coordinate: "androidx.core:core:1.13.0" });
+  });
 });
 
 describe("provided classpath entries", () => {
@@ -384,6 +390,7 @@ describe("provided classpath entries", () => {
     expect(androidRClassesArtifact("/p/.dev/android/app/r-classes")).toBe("app");
     expect(androidRClassesArtifact(androidRClasses("/p", "bundle"))).toBe("bundle");
     expect(androidRClassesArtifact("/p/.dev/android/app/generated")).toBeUndefined();
+    expect(androidRClassesArtifact("/p/.dev/out/android-r-app/trees/t0123456789abcdef01234567/android/app/r-classes")).toBe("app");
     expect(androidRClassesArtifact("/p/.dev/android/libraries/androidx.core/core/1.13.0/r-classes")).toBeUndefined();
   });
 

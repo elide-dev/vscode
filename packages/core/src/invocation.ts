@@ -8,8 +8,39 @@
  * feeding this module come from user-authored JSON.
  */
 
-/** Elide subcommands the integration drives directly. */
-export type ElideCommand = "build" | "run" | "test" | "install";
+/** An Elide subcommand: `build`, `run`, `test`, `install`, or any other the installed CLI reports. */
+export type ElideCommand = string;
+
+/**
+ * Split a line of arguments as a shell would before expanding anything: on whitespace, with `'…'` and `"…"`
+ * quoting. A backslash escapes `"` or `\` inside double quotes, and whitespace, a quote or `\` outside quotes;
+ * anywhere else it is kept, so Windows paths survive. An unterminated quote runs to the end.
+ */
+export function splitArgs(text: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let started = false;
+  let quote: "'" | '"' | undefined;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote) {
+      if (c === quote) quote = undefined;
+      else if (c === "\\" && quote === '"' && (text[i + 1] === '"' || text[i + 1] === "\\")) current += text[++i]!;
+      else current += c;
+    } else if (/\s/.test(c)) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+    } else {
+      started = true;
+      if (c === "'" || c === '"') quote = c;
+      else if (c === "\\" && i + 1 < text.length && /[\s'"\\]/.test(text[i + 1]!)) current += text[++i]!;
+      else current += c;
+    }
+  }
+  if (started) args.push(current);
+  return args;
+}
 
 /**
  * Value of one CLI option. `true` emits the bare flag, `false` drops it (so a launch configuration or task can

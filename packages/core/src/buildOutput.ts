@@ -82,8 +82,52 @@ export type ElideRecord = { time: number } & (
       file?: string;
       line?: number;
       column?: number;
+      /** The tool's own rule or error code, when it has one. */
+      code?: string;
     }
-  | { type: "build-finished"; outcome: "success" | "failure"; exitCode?: number; durationMs?: number; message?: string }
+  | { type: "build-finished"; outcome: "success" | "failure"; exitCode?: number; durationMs?: number; message?: string; notRun?: string[] }
+  /** The device a task picked: an emulator or a phone. */
+  | { type: "device"; serial: string; name?: string; task?: string; project?: string }
+  /** Where a build wrote its trace. */
+  | { type: "trace"; path: string }
+  /** A managed tool moving through its install: `resolving` … `installed`, or `failed`. */
+  | {
+      type: "tool";
+      name: string;
+      version?: string;
+      state: string;
+      received?: number;
+      total?: number;
+      reused?: boolean;
+      task?: string;
+      project?: string;
+    }
+  /** One resolved package; the first of an ecosystem's packages are listed one per record before its totals. */
+  | {
+      type: "dependency";
+      ecosystem?: string;
+      id: string;
+      version?: string;
+      direct?: boolean;
+      requires?: string[];
+      requiresMore?: number;
+      task?: string;
+      project?: string;
+    }
+  /** An ecosystem's resolved dependency graph, counted. */
+  | {
+      type: "dependencies";
+      ecosystem: string;
+      resolved?: number;
+      listed?: number;
+      direct?: number;
+      transitive?: number;
+      overrides?: number;
+      exclusions?: number;
+      upToDate?: boolean;
+      task?: string;
+      project?: string;
+    }
 );
 
 const PREFIX = /^(?:\[[^\]]*\]\s+)?/;
@@ -172,6 +216,16 @@ export function parseElideRecord(line: string): ElideRecord | undefined {
       return str("text") && ["output", "hint", "warning", "error"].includes(r.level as string) ? (r as ElideRecord) : undefined;
     case "build-finished":
       return r.outcome === "success" || r.outcome === "failure" ? (r as ElideRecord) : undefined;
+    case "tool":
+      return str("name") && str("state") ? (r as ElideRecord) : undefined;
+    case "device":
+      return str("serial") ? (r as ElideRecord) : undefined;
+    case "trace":
+      return str("path") ? (r as ElideRecord) : undefined;
+    case "dependency":
+      return str("id") ? (r as ElideRecord) : undefined;
+    case "dependencies":
+      return str("ecosystem") ? (r as ElideRecord) : undefined;
     default:
       return undefined;
   }
@@ -307,6 +361,17 @@ export function renderElideRecord(record: ElideRecord): string[] {
       const label = record.message ?? (record.outcome === "success" ? "Build successful" : "Build failed");
       return [`${record.outcome === "success" ? "✓" : "✗"} ${label}${record.durationMs === undefined ? "" : ` in ${formatElideDuration(record.durationMs)}`}`];
     }
+    case "tool": {
+      const tool = `${record.name}${record.version ? ` ${record.version}` : ""}`;
+      if (record.state === "installed") return [`✓ ${tool} installed`];
+      return record.state === "failed" ? [`✗ ${tool} failed`] : [];
+    }
+    case "device":
+      return [`Device: ${record.name ?? record.serial}`];
+    case "trace":
+      return [`Trace: ${record.path}`];
+    case "dependencies":
+      return typeof record.resolved === "number" ? [`${record.ecosystem}: ${record.resolved} resolved`] : [];
     default:
       return [];
   }

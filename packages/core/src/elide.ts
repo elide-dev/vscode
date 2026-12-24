@@ -7,18 +7,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseElideRecord, renderElideRecord, type ElideRecord } from "./buildOutput.js";
 import { parseBuildInspect, type BuildTaskInfo } from "./buildTasks.js";
-import { ElideCommandFailedError, ElideNotFoundError, InvalidElideHomeError, ManifestParseError } from "./errors.js";
+import { ElideCommandFailedError, ElideEnvironmentError, ElideNotFoundError, InvalidElideHomeError, ManifestParseError, UnsupportedElideVersionError } from "./errors.js";
 import { decodeInitTemplates, initArgs, type InitTemplate } from "./init.js";
 import { elideFlagArgs, elideInvocationArgs, installClassifierOptions } from "./invocation.js";
 import { decodeManifest, type Manifest, type SourceSet } from "./manifest.js";
 import { pklModuleReferences } from "./pkl.js";
 import { decodeWorkspaceSources, isPathUnder, normalizePath } from "./sourceRoots.js";
-import { compareElideVersions, parseElideVersion, supportsProgressRecords, type ElideVersion } from "./version.js";
-
-/** First release where `elide manifest` became `elide project export`; both print the same document. */
-const PROJECT_EXPORT_VERSION: ElideVersion = { major: 1, minor: 6, patch: 0 };
-const PROJECT_EXPORT_COMMAND = ["project", "export"] as const;
-const MANIFEST_COMMAND = ["manifest"] as const;
+import { decodeCapabilities, type ElideCapabilities } from "./capabilities.js";
+import { classifyElideFailure } from "./environment.js";
 
 export interface ElideDistribution {
   /** Distribution root, e.g. `~/.local/share/elide`. */
@@ -172,8 +168,19 @@ export interface RunResult {
 }
 
 const STDERR_CAPTURE_LIMIT = 64 * 1024;
-/** `elide --version` answers by binary identity; see {@link ElideCli.version}. */
-const reportedVersions = new Map<string, Promise<string>>();
+/** `elide info --json` answers, by binary identity and project root; see {@link ElideCli.capabilities}. */
+const reportedCapabilities = new Map<string, Promise<ElideCapabilities>>();
+
+/**
+ * Drop the kept {@link ElideCli.capabilities} answers of the projects at or below `dir` (all of them without one):
+ * a `.elideversion` there changed which release answers.
+ */
+export function forgetCapabilities(dir?: string): void {
+  for (const key of [...reportedCapabilities.keys()]) {
+    const root = key.slice(key.lastIndexOf("\0") + 1);
+    if (dir === undefined || root === dir || isNestedUnder(root, dir)) reportedCapabilities.delete(key);
+  }
+}
 const TERMINATION_GRACE_MS = 5_000;
 
 /** Splits a stream into lines, forwarding complete lines and keeping the remainder. */
@@ -307,7 +314,8 @@ export class ElideCli {
         return;
       }
       if (code !== 0) {
-        reject(new ElideCommandFailedError(argv, sig ? null : code, stderr.trim(), this.projectRoot));
+        const failure = new ElideCommandFailedError(argv, sig ? null : code, stderr.trim(), this.projectRoot);
+        reject(classifyElideFailure(failure) ?? failure);
         return;
       }
       resolve({ stdout, exitCode: 0 });
@@ -316,86 +324,68 @@ export class ElideCli {
   }
 
   /**
-   * `elide --version` → first line, e.g. `1.5.1+db2bc827b`. Asked once per binary for the life of the process: the
-   * answer is kept under the binary's path and file identity (size, modification time, inode), so every project of
-   * a workspace, and every later sync, reuses it until the binary is replaced. A failed or aborted query is not kept.
+   * `elide info --json`, run in the project root so a pinned release answers for itself. Kept for the life of the
+   * process under the binary's identity and the project root, until {@link forgetCapabilities} drops it (a pin
+   * changed) or the binary is replaced. A failed or aborted query is not kept.
+   *
+   * A CLI that cannot answer (one predating 1.7 rejects `--json`, or prints something else) fails with
+   * {@link UnsupportedElideVersionError}; a failure the environment explains keeps its own error.
    */
-  async version(opts: RunOptions = {}): Promise<string> {
+  async capabilities(opts: RunOptions = {}): Promise<ElideCapabilities> {
     let key: string;
     try {
       const stat = statSync(this.dist.bin);
-      key = `${this.dist.bin}\0${stat.size}\0${stat.mtimeMs}\0${stat.ino}`;
+      key = `${this.dist.bin}\0${stat.size}\0${stat.mtimeMs}\0${stat.ino}\0${this.projectRoot}`;
     } catch {
       // No binary: the spawn reports it.
-      return this.queryVersion(opts);
+      return this.queryCapabilities(opts);
     }
-    let answer = reportedVersions.get(key);
+    let answer = reportedCapabilities.get(key);
     if (!answer) {
-      // Shared with every later caller, so the first one's cancellation does not end it; it takes a moment anyway.
+      // Shared with every later caller, so the first one's cancellation does not end it.
       const { signal: _, ...shared } = opts;
-      answer = this.queryVersion(shared);
-      reportedVersions.set(key, answer);
-      answer.catch(() => reportedVersions.delete(key));
+      answer = this.queryCapabilities(shared);
+      reportedCapabilities.set(key, answer);
+      answer.catch(() => reportedCapabilities.delete(key));
     }
     return answer;
   }
 
-  private async queryVersion(opts: RunOptions): Promise<string> {
-    const { stdout } = await this.spawn(["--version"], opts, true);
-    return stdout.trim().split("\n")[0]?.trim() ?? "";
-  }
-
-  /**
-   * The project manifest, decoded: `elide project export`, or `elide manifest` on a release that still carries it.
-   *
-   * Elide 1.6.0 retired `manifest` in favour of `project export`, which prints the same document; the retired name
-   * exits with a usage error there, and the new one does not exist on 1.5.x. The reported version picks which to
-   * run, and a refusal is answered by running the other — a distribution whose `--version` does not match its
-   * binary (a wrapper, a stub) is a real thing, and both commands answer the same question. Whichever worked is
-   * kept for the rest of this instance's life.
-   */
-  async manifest(opts: RunOptions = {}): Promise<Manifest> {
-    const version = parseElideVersion(await this.version(opts));
-    const retired = version !== undefined && compareElideVersions(version, PROJECT_EXPORT_VERSION) < 0;
-    const candidates = this.manifestCommand
-      ? [this.manifestCommand]
-      : retired
-        ? [MANIFEST_COMMAND, PROJECT_EXPORT_COMMAND]
-        : [PROJECT_EXPORT_COMMAND, MANIFEST_COMMAND];
-
-    let refusal: unknown;
-    for (const command of candidates) {
-      let json = "";
-      try {
-        await this.spawn([...command, ...elideFlagArgs(this.flags)], {
-          ...opts,
-          onLine: (line, stderr) => {
-            if (!stderr) json += `${line}\n`;
-            opts.onLine?.(line, stderr);
-          },
-        }, true);
-      } catch (e) {
-        // The command the version pointed at is the one whose failure describes the project, so it is the error
-        // reported when neither answers.
-        refusal ??= e;
-        continue;
-      }
-      const trimmed = json.trim();
-      if (!trimmed) throw new ManifestParseError("empty output");
-      this.manifestCommand = command;
-      return decodeManifest(trimmed);
+  private async queryCapabilities(opts: RunOptions): Promise<ElideCapabilities> {
+    let stdout: string;
+    try {
+      ({ stdout } = await this.spawn(["info", "--json"], opts, true));
+    } catch (e) {
+      if (e instanceof ElideCommandFailedError && !(e instanceof ElideEnvironmentError)) throw new UnsupportedElideVersionError();
+      throw e;
     }
-    throw refusal;
+    const capabilities = decodeCapabilities(stdout);
+    if (!capabilities) throw new UnsupportedElideVersionError();
+    return capabilities;
   }
 
-  /** The command that answered for this project, once one has. */
-  private manifestCommand?: readonly string[];
+  /** The version of the effective Elide, as `elide info --json` reports it (e.g. `1.7.0-rc.3`). */
+  async version(opts: RunOptions = {}): Promise<string> {
+    return (await this.capabilities(opts)).version;
+  }
 
-  /** Modern CLI source conventions are resolved upstream; one export covers the whole workspace. */
-  async workspaceSources(opts: RunOptions = {}): Promise<Map<string, Record<string, SourceSet>> | undefined> {
-    const version = parseElideVersion(await this.version(opts));
-    if (this.manifestCommand === MANIFEST_COMMAND ||
-        (!this.manifestCommand && version !== undefined && compareElideVersions(version, PROJECT_EXPORT_VERSION) < 0)) return undefined;
+  /** The project manifest, decoded from `elide project export`. */
+  async manifest(opts: RunOptions = {}): Promise<Manifest> {
+    let json = "";
+    await this.spawn(["project", "export", ...elideFlagArgs(this.flags)], {
+      ...opts,
+      onLine: (line, stderr) => {
+        if (!stderr) json += `${line}\n`;
+        opts.onLine?.(line, stderr);
+      },
+    }, true);
+    const trimmed = json.trim();
+    if (!trimmed) throw new ManifestParseError("empty output");
+    return decodeManifest(trimmed);
+  }
+
+  /** Source sets with their conventions resolved, for every project of the workspace, from one export. */
+  async workspaceSources(opts: RunOptions = {}): Promise<Map<string, Record<string, SourceSet>>> {
     const { stdout } = await this.spawn(["project", "export", "--format=intellij", ...elideFlagArgs(this.flags)], opts, true);
     return decodeWorkspaceSources(stdout);
   }
@@ -414,40 +404,11 @@ export class ElideCli {
   }
 
   /**
-   * Several classpaths of this project → entries keyed by query. One query that cannot be resolved fails the call.
-   *
-   * Elide 1.6.1 answers them all from one `elide classpath --json <query…>`, which resolves the project once; an
-   * older release rejects `--json` and is asked one query per process. Development distributions can report
-   * the new version before gaining the option: an explicit CLI option rejection overrides the version hint.
+   * Several classpaths of this project → entries keyed by query, from one `elide classpath --json <query…>`, which
+   * resolves the project once. One query that cannot be resolved fails the call.
    */
   async classpaths(queries: readonly ClasspathQuery[], opts: RunOptions = {}): Promise<Map<ClasspathQuery, string[]>> {
-    const answers = new Map<ClasspathQuery, string[]>();
-    if (queries.length === 0) return answers;
-    this.batchedClasspath ??= supportsProgressRecords(await this.version(opts));
-    if (this.batchedClasspath !== false) {
-      try {
-        const batched = await this.classpathJson(queries, opts);
-        this.batchedClasspath = true;
-        return batched;
-      } catch (e) {
-        const unsupported = e instanceof ElideCommandFailedError && e.exitCode === 2
-          && /(?:unexpected argument|Unknown option:)\s+'--json'/.test(e.stderr);
-        if (this.batchedClasspath && !unsupported) throw e;
-        this.batchedClasspath = false;
-      }
-    }
-    for (const query of queries) {
-      const at = query.lastIndexOf(":");
-      answers.set(query, await this.classpath(query.slice(0, at), query.slice(at + 1) as ClasspathUsage, opts));
-    }
-    this.batchedClasspath = false;
-    return answers;
-  }
-
-  /** Whether `elide classpath --json` works here; `undefined` until the version or an attempt has said. */
-  private batchedClasspath?: boolean;
-
-  private async classpathJson(queries: readonly ClasspathQuery[], opts: RunOptions): Promise<Map<ClasspathQuery, string[]>> {
+    if (queries.length === 0) return new Map();
     let json = "";
     await this.spawn(["classpath", "--json", ...queries, ...elideFlagArgs(this.flags)], {
       ...opts,
@@ -492,6 +453,13 @@ export class ElideCli {
    */
   async build(targets: readonly string[], opts: RunOptions = {}): Promise<void> {
     await this.run(["build", ...targets, ...elideFlagArgs(this.flags)], opts);
+  }
+
+  /** `elide toolchain list --json` → the JDK the project's JVM tasks use, when the CLI reports one. */
+  async toolchainJdk(opts: RunOptions = {}): Promise<{ home: string; runnable: boolean } | undefined> {
+    const { stdout } = await this.spawn(["toolchain", "list", "--json"], opts, true);
+    const jdk = (JSON.parse(stdout) as { jdk?: { home?: unknown; runnable?: unknown } } | null)?.jdk;
+    return typeof jdk?.home === "string" ? { home: jdk.home, runnable: jdk.runnable === true } : undefined;
   }
 
   /** `elide build --inspect` → the build targets of the project and the options they accept. */

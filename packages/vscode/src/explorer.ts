@@ -70,7 +70,7 @@ const GROUP_ICONS: Record<GroupKind, string> = {
 const FREQUENT_LIMIT = 5;
 
 /** Tasks offered for every project, whether or not its model has been resolved yet. */
-const PROJECT_TASKS: ElideCommand[] = ["build", "test", "install"];
+const PROJECT_TASKS: ElideCommand[] = ["build", "test", "check", "install"];
 
 /**
  * A row of the Elide sidebar.

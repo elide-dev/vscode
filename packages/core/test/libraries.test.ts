@@ -36,4 +36,12 @@ describe("libraryFor", () => {
     expect(lib.sources).toBe("/ws/.dev/dependencies/m2/androidx/core/core/1.13.0/core-1.13.0-sources.jar");
     expect(lib.javadoc).toBeUndefined();
   });
+
+  test("an archive exploded into a task tree is named and attached the same way", () => {
+    const present = new Set(["/app/.dev/dependencies/m2/androidx/core/core/1.13.0/core-1.13.0-sources.jar"]);
+    const lib = libraryFor("/app/.dev/out/android-libraries/trees/t0123456789abcdef01234567/android/libraries/androidx/core/core/1.13.0/classes.jar", undefined, (p) => present.has(p));
+    expect([lib.name, lib.sources]).toEqual(["Elide: androidx.core:core:1.13.0", "/app/.dev/dependencies/m2/androidx/core/core/1.13.0/core-1.13.0-sources.jar"]);
+    const r = libraryFor("/app/.dev/out/android-r-app/trees/t0123456789abcdef01234567/android/app/r-classes");
+    expect(r.name).toBe("Elide: Android resources of app");
+  });
 });

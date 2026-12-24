@@ -1,25 +1,21 @@
 {
     "name": "cli",
     "description": "Command-line front end",
-    "dependencies": {
-        "maven": {
-            "packages": [
-                {
-                    "@type": "elide.jvm.MavenPackageDependency.OfProjectArtifact",
-                    "value": {
-                        "project": "parser"
-                    }
-                },
-                {
-                    "@type": "elide.jvm.MavenPackageDependency.OfProjectArtifact",
-                    "value": {
-                        "project": "report",
-                        "artifact": "report"
-                    }
-                }
-            ]
+    "dependencies": [
+        {
+            "@type": "elide.dependencies.DependencyEntry.OfProjectArtifact",
+            "value": {
+                "project": "parser"
+            }
+        },
+        {
+            "@type": "elide.dependencies.DependencyEntry.OfProjectArtifact",
+            "value": {
+                "project": "report",
+                "artifact": "report"
+            }
         }
-    },
+    ],
     "jvm": {
         "main": "logstat.cli.MainKt"
     },
