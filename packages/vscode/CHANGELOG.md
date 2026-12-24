@@ -4,6 +4,31 @@ All notable changes to the Elide extension are documented here. The format follo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/elide-dev/vscode/compare/v0.8.0...v0.9.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* support elide 1.7 ([#47](https://github.com/elide-dev/vscode/issues/47))
+
+### Added
+
+* **editor:** add workspace member navigation and hover ([#36](https://github.com/elide-dev/vscode/issues/36)) ([6ce6cdb](https://github.com/elide-dev/vscode/commit/6ce6cdbda30c94cbd6756a7a9268c9ee6665a621))
+* support elide 1.7 ([#47](https://github.com/elide-dev/vscode/issues/47)) ([339ae05](https://github.com/elide-dev/vscode/commit/339ae0569e749b769953238b89248ca68bedac36))
+* **tasks:** show structured task progress beside terminal output ([#37](https://github.com/elide-dev/vscode/issues/37)) ([60b1f3c](https://github.com/elide-dev/vscode/commit/60b1f3c806720ed6f001207da100bbb11c2aba6c))
+* **testing:** read run-local json coverage with lcov fallback ([#41](https://github.com/elide-dev/vscode/issues/41)) ([7f0c865](https://github.com/elide-dev/vscode/commit/7f0c86568ed7d6038771e8cbc663490931a9307b))
+
+
+### Fixed
+
+* **ci:** synchronize lock metadata on release pull requests ([1d905a7](https://github.com/elide-dev/vscode/commit/1d905a743a4e09612394703a95c9704462fdb216))
+* **compose:** clear the Komodo session start once it settles ([#40](https://github.com/elide-dev/vscode/issues/40)) ([df51375](https://github.com/elide-dev/vscode/commit/df51375710510ba6d5cf038f1717b850a96d4289))
+
+
+### Chores
+
+* release 0.9.0 ([13c51d2](https://github.com/elide-dev/vscode/commit/13c51d2f14e6987f987f174282b210ab03ab81e8))
+
 ## [Unreleased]
 
 ### Added
