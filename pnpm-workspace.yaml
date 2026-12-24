@@ -7,3 +7,7 @@ packages:
 allowBuilds:
   "@vscode/vsce-sign": false
   keytar: false
+
+# @vscode/vsce declares minimatch ^10 but never loads it; 11.0.9 fixes GHSA advisories that no 10.x release does.
+overrides:
+  "@vscode/vsce>minimatch": "^11.0.9"
