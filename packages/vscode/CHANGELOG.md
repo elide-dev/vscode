@@ -9,12 +9,20 @@ All notable changes to the Elide extension are documented here. The format follo
 
 ### ⚠ BREAKING CHANGES
 
-* support elide 1.7 ([#47](https://github.com/elide-dev/vscode/issues/47))
+* require Elide 1.7 and read its manifests ([#47](https://github.com/elide-dev/vscode/issues/47))
 
 ### Added
 
 * **editor:** add workspace member navigation and hover ([#36](https://github.com/elide-dev/vscode/issues/36)) ([6ce6cdb](https://github.com/elide-dev/vscode/commit/6ce6cdbda30c94cbd6756a7a9268c9ee6665a621))
-* support elide 1.7 ([#47](https://github.com/elide-dev/vscode/issues/47)) ([339ae05](https://github.com/elide-dev/vscode/commit/339ae0569e749b769953238b89248ca68bedac36))
+* support Elide 1.7 ([#47](https://github.com/elide-dev/vscode/issues/47)) ([339ae05](https://github.com/elide-dev/vscode/commit/339ae0569e749b769953238b89248ca68bedac36)):
+  * read build outputs from Elide 1.7 task trees, including those of workspace members
+  * run any Elide command as a task
+  * offer `elide setup` and `elide use` when a command fails
+  * report `elide check` findings and open run reports
+  * replay, resume or rerun failed tests
+  * add feature flag and type sync commands
+  * debug JavaScript, TypeScript and Python over DAP
+  * register Elide MCP and offer the Elide Java language server
 * **tasks:** show structured task progress beside terminal output ([#37](https://github.com/elide-dev/vscode/issues/37)) ([60b1f3c](https://github.com/elide-dev/vscode/commit/60b1f3c806720ed6f001207da100bbb11c2aba6c))
 * **testing:** read run-local json coverage with lcov fallback ([#41](https://github.com/elide-dev/vscode/issues/41)) ([7f0c865](https://github.com/elide-dev/vscode/commit/7f0c86568ed7d6038771e8cbc663490931a9307b))
 
@@ -23,11 +31,6 @@ All notable changes to the Elide extension are documented here. The format follo
 
 * **ci:** synchronize lock metadata on release pull requests ([1d905a7](https://github.com/elide-dev/vscode/commit/1d905a743a4e09612394703a95c9704462fdb216))
 * **compose:** clear the Komodo session start once it settles ([#40](https://github.com/elide-dev/vscode/issues/40)) ([df51375](https://github.com/elide-dev/vscode/commit/df51375710510ba6d5cf038f1717b850a96d4289))
-
-
-### Chores
-
-* release 0.9.0 ([13c51d2](https://github.com/elide-dev/vscode/commit/13c51d2f14e6987f987f174282b210ab03ab81e8))
 
 ## [Unreleased]
 
