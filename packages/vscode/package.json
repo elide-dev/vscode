@@ -1935,11 +1935,11 @@
     "yauzl": "^3.2.0"
   },
   "devDependencies": {
-    "@types/node": "^22.15.0",
+    "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
-    "@types/vscode": "^1.105.0",
+    "@types/vscode": "^1.150.0",
     "@types/yauzl": "^3.4.0",
-    "@vscode/test-electron": "^3.1.0",
+    "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
     "typescript-tsserver": "npm:typescript@5.9.3"
   }
