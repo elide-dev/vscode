@@ -290,7 +290,11 @@ describe("ElideCli command observers", () => {
   test("a build shows every line, and a failure still ends its observation with the exit code", async () => {
     const observer = observe();
     await expect(cli(`echo "compiled"; echo "✗ Build failed in (1.0s)" >&2; exit 3`).build(["app"], { onCommand: observer.onCommand })).rejects.toThrow();
-    expect(observer.seen).toEqual([{ argv: ["build", "app"], lines: ["out compiled", "err ✗ Build failed in (1.0s)"], exitCode: 3 }]);
+    // Independent pipes can deliver stdout and stderr in either order.
+    expect(observer.seen).toHaveLength(1);
+    const { lines, ...command } = observer.seen[0]!;
+    expect(command).toEqual({ argv: ["build", "app"], exitCode: 3 });
+    expect([...lines].sort()).toEqual(["err ✗ Build failed in (1.0s)", "out compiled"]);
   });
 
   test("progress records reach the observer as records, and everyone else as the text they stand for", async () => {
