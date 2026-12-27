@@ -2,7 +2,6 @@
 
 module(name = "elide_vscode")
 
-bazel_dep(name = "aspect_rules_esbuild", version = "0.27.1")
 bazel_dep(name = "aspect_rules_js", version = "3.5.1")
 bazel_dep(name = "aspect_rules_ts", version = "3.10.1")
 bazel_dep(name = "bazel_lib", version = "3.7.2")
@@ -11,8 +10,7 @@ bazel_dep(name = "rules_nodejs", version = "6.7.6")
 
 bazel_dep(name = "aspect_gazelle_prebuilt", version = "0.0.27", dev_dependency = True)
 
-# Node runs tsc, esbuild's launcher, vsce and the integration-test driver. 22 is the Node line of the Electron that
-# VS Code ^1.105 ships, and the `node22` esbuild target below.
+# Node 22 matches the extension host in VS Code 1.105 and runs tsc, vsce and integration tests.
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(node_version = "22.22.0")
 
@@ -40,14 +38,20 @@ typescript = use_extension("@aspect_rules_ts//ts:extensions.bzl", "typescript")
 typescript.deps(version_from = "//:package.json")
 use_repo(typescript, "npm_typescript")
 
-esbuild = use_extension("@aspect_rules_esbuild//esbuild:extensions.bzl", "esbuild")
-esbuild.toolchain(
-    name = "esbuild",
-    esbuild_version = "0.25.11",
+bazel_dep(name = "rules_elide", version = "0.7.0")
+archive_override(
+    module_name = "rules_elide",
+    integrity = "sha256-BSkaIh5VloArnMfFAlGqJD5+NQtbxHW6qnlQCEp4sJM=",
+    strip_prefix = "rules_elide-091d8906e7869c6ebd4e8ebb7fa43405a929babf",
+    urls = ["https://github.com/elide-dev/rules_elide/archive/091d8906e7869c6ebd4e8ebb7fa43405a929babf.tar.gz"],
 )
-use_repo(esbuild, "esbuild_toolchains")
 
-register_toolchains("@esbuild_toolchains//:all")
+elide = use_extension("@rules_elide//elide:extensions.bzl", "elide")
+elide.install(version = "1.7.0-rc.4")
+use_repo(elide, "elide_toolchains")
 
+register_toolchains("@elide_toolchains//:all")
+
+# The test suites use bun:test module mocks and skipIf (elide-dev/runtime#4603).
 bun = use_extension("//tools/bazel/bun:extensions.bzl", "bun")
 use_repo(bun, "bun_darwin_aarch64", "bun_darwin_x64", "bun_linux_aarch64", "bun_linux_x64")

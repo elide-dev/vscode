@@ -1,8 +1,7 @@
-#!/usr/bin/env node
-// Release-time only: bazel run //tools/bazel/bun -- "$PWD/tools/build-database-inspector.ts"
-// Node alternative (Node 22.6+): node --experimental-strip-types tools/build-database-inspector.ts
+#!/usr/bin/env -S elide run
+// Release-time only: bazel run //:elide -- run tools/build-database-inspector.ts
 // Pin ANDROID_DATABASE_PLATFORM (e.g. android-35) and ANDROID_DATABASE_BUILD_TOOLS
-// (e.g. 35.0.0) for reproducible builds with the same JDK and Android toolchain.
+// (e.g. 35.0.0) for reproducible builds with the same Elide and Android toolchains.
 import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -70,18 +69,15 @@ async function sdkComponent(directory: string, pin: string | undefined,
   throw new Error(`No usable ${label} installed under ${directory}`);
 }
 
-function javaTool(name: string): string {
-  const executable = process.platform === 'win32' ? `${name}.exe` : name;
-  return process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', executable) : executable;
-}
-
-function run(command: string, args: string[]): void {
-  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', shell: false });
+// process.execPath is the pinned Elide executable running this script.
+function run(tool: 'javac' | 'java', args: string[]): void {
+  const command = process.execPath;
+  const result = spawnSync(command, [tool, '--', ...args], { cwd: root, stdio: 'inherit', shell: false });
   if (result.error) {
-    throw new Error(`Could not launch ${command}: ${result.error.message}. Install a JDK and set JAVA_HOME if necessary.`);
+    throw new Error(`Could not launch ${command} ${tool}: ${result.error.message}`);
   }
   if (result.status !== 0) {
-    throw new Error(`${command} failed (${result.signal ?? `exit ${result.status}`}).`);
+    throw new Error(`${command} ${tool} failed (${result.signal ?? `exit ${result.status}`}).`);
   }
 }
 
@@ -109,12 +105,12 @@ async function main(): Promise<void> {
     await mkdir(classes);
     await mkdir(dex);
     console.log(`Compiling database inspector with ${platform}, ${buildTools}`);
-    run(javaTool('javac'), [
+    run('javac', [
       '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-g:none',
       '-bootclasspath', androidJar, '-d', classes, source,
     ]);
     // Invoke the SDK's d8 entry point directly, avoiding platform-specific shell wrappers.
-    run(javaTool('java'), [
+    run('java', [
       '-cp', join(buildTools, 'lib', 'd8.jar'), 'com.android.tools.r8.D8',
       '--release', '--min-api', '26', '--lib', androidJar, '--output', dex,
       ...await classFiles(classes),

@@ -1,9 +1,11 @@
-# Hermeticity: actions see a fixed PATH and no network, and every toolchain (Node, pnpm, TypeScript, esbuild, Bun) is
+# Hermeticity: actions see a fixed PATH and no network, and every toolchain (Node, pnpm, TypeScript, Elide, Bun) is
 # fetched at a pinned version by MODULE.bazel rather than taken from the machine.
 common --incompatible_strict_action_env
 common --nosandbox_default_allow_network
 common --enable_platform_specific_config
 common --repo_env=DO_NOT_TRACK=1
+# rules_elide brings in rules_android. Bundling the extension needs no host SDK.
+common --repo_env=ANDROID_HOME=
 
 # TypeScript: tsc both type-checks and emits, as `tsc -p` did; tsconfig.base.json's `skipLibCheck` applies.
 common --@aspect_rules_ts//ts:default_to_tsc_transpiler

@@ -6,39 +6,35 @@ everything you need to build, test, and submit changes.
 ## Prerequisites
 
 - [Bazelisk](https://github.com/bazelbuild/bazelisk), installed as `bazel`. It runs the Bazel version pinned in
-  `.bazelversion`, and Bazel fetches every other tool at a pinned version (Node.js, pnpm, TypeScript, esbuild, Bun,
-  vsce): nothing else needs to be installed to build and test.
+  `.bazelversion`, and Bazel fetches every other tool at a pinned version (Elide 1.7.0-rc.4, Node.js, pnpm,
+  TypeScript, Bun and vsce).
 - VS Code 1.105 or newer, if you want to run the extension itself (via the `Run Extension` launch
   configuration).
-- For manual/integration testing: [Elide](https://elide.dev) 1.5 or newer installed locally, and the
-  `JetBrains.kotlin-server` VS Code extension (provides the Kotlin language server).
+- For manual and integration tests, install [Elide](https://elide.dev) 1.7.0-rc.4 locally. The Komodo
+  scenarios use an explicit or managed Komodo bundle and need no other VS Code extensions.
 
 ## Repository layout
 
 - `packages/core` — `@elide/ide-core`, an editor-agnostic library consumed by the extension. Built
-  with `tsc`; unit-tested with `bun test`.
-- `packages/vscode` — the VS Code extension itself. Bundled with esbuild, packaged with `vsce`; unit-tested with
-  `bun test`.
+  with `tsc`.
+- `packages/vscode` — the VS Code extension itself. Bundled with `elide bundle` and packaged with `vsce`.
 - `samples/ktjvm` — a sample Kotlin/JVM project used to exercise the extension during development and
   by the local-only integration test.
 - `samples/workspace` — an Elide workspace for the integration test's `workspace` scenario.
 - `tools/deploy.sh` — release/deploy helper script.
 - `tools/build-database-inspector.ts` — rebuilds the Android database inspector's DEX (see below).
-- `tools/bazel` — repository-local Bazel rules (the hermetic Bun used by `bun_test`).
+- `tools/bazel` — repository-local Bazel rules for the Elide CLI and unit tests.
 
 ## Dev loop
 
 Linux CI runs `bazel test --config=ci //...` with [Banda Preview 8](https://github.com/elide-dev/banda/releases/tag/v9.4.0-trufflestar.8)
 as well as the Bazelisk version pinned in this repository. The Bazelisk job produces the VSIX artifact.
-The esbuild extension has a different transitive digest on each distribution. The Banda job applies
-a one-line lockfile patch and keeps frozen module and pnpm locks. To reproduce it in a clean
-checkout with the native `bazel` first on `PATH`, run
+Both jobs use the same frozen module and pnpm locks. Run `bazel test --config=ci //...` with either
+binary on `PATH` to reproduce the check.
 
-```sh
-git apply .github/banda-preview-8.patch
-bazel test --config=ci //...
-git apply -R .github/banda-preview-8.patch
-```
+Elide 1.7.0-rc.4 installs the npm workspace and bundles the extension, task runner and both integration
+entry points. The two unit suites still need Bun for module mocks and conditional tests. The blocking
+cases are tracked in [elide-dev/runtime#4603](https://github.com/elide-dev/runtime/issues/4603).
 
 The build is [Bazel](https://bazel.build) with [rules_js](https://github.com/aspect-build/rules_js) and
 [rules_ts](https://github.com/aspect-build/rules_ts); npm dependencies come from the pnpm workspace
@@ -64,10 +60,14 @@ Outputs land in `bazel-bin/`, never in the source tree. To run the extension int
 and start the `Run Extension` launch configuration: it builds `//packages/vscode:extension` and opens `samples/ktjvm`
 in an Extension Development Host loading `bazel-bin/packages/vscode`.
 
-For editor support (the TypeScript language service needs `node_modules`), install the workspace with the pinned
-pnpm: `bazel run -- @pnpm//:pnpm --dir "$PWD" install`. Bazel itself never reads those `node_modules`. No build is
-needed for the editor to see `@elide/ide-core`: `packages/vscode/tsconfig.json` references the `packages/core`
-project, so the language service reads its sources in place of the `dist/` outputs that only exist in `bazel-bin`.
+For editor support, install the npm workspace with the same Elide toolchain used by Bazel.
+
+```sh
+bazel run //:elide -- install --ecosystems npm --frozen
+```
+
+Bazel links its own dependencies from the lockfile. The TypeScript language service reads the local
+`node_modules` and follows the project reference to `packages/core` before the first build.
 
 ### Dependencies and BUILD files
 
@@ -77,7 +77,7 @@ project, so the language service reads its sources in place of the `dist/` outpu
 - `BUILD.bazel` files are maintained by [Gazelle](https://github.com/aspect-build/aspect-gazelle): after adding,
   removing or re-importing source files, run `bazel run //:gazelle`. CI runs `bazel run //:gazelle.check`. Gazelle
   leaves the targets it does not generate (bundles, tests, the `.vsix`) alone; those are maintained by hand.
-- Tool versions live in `MODULE.bazel` (Node.js, esbuild, rulesets), `tools/bazel/bun/extensions.bzl` (Bun),
+- Tool versions live in `MODULE.bazel` (Node.js, Elide, rulesets), `tools/bazel/bun/extensions.bzl` (Bun),
   `package.json` (`packageManager` for pnpm, `typescript`) and `.bazelversion`.
 
 ### Working in several worktrees
@@ -93,8 +93,19 @@ worktree you are done with, and `bazel clean --expunge` before removing it to fr
 
 ### Integration tests
 
-Integration tests require a real VS Code install, the `JetBrains.kotlin-server` extension, and a local
-Elide install, so they are not run in CI. To run them locally:
+Integration tests use a real VS Code and a local Elide install. The following checks run the packaged
+extension in an isolated profile with no other extensions. Configure the Komodo bundle as described below
+before running the language and debugger checks.
+
+```sh
+bazel build //packages/vscode:vsix
+export ELIDE_TEST_VSIX="$PWD/bazel-bin/packages/vscode/elide.vsix"
+ELIDE_TEST_SCENARIO=build-extension bazel run //packages/vscode:integration_test
+ELIDE_TEST_SCENARIO=komodo bazel run //packages/vscode:integration_test
+ELIDE_TEST_SCENARIO=komodo-debug bazel run //packages/vscode:integration_test
+```
+
+The separate `ktjvm` compatibility scenario uses the installed `JetBrains.kotlin-server` extension:
 
 ```sh
 bazel run //packages/vscode:integration_test
@@ -267,16 +278,17 @@ and the surrounding load rather than increasing the bound or treating a later fu
 ### Android database inspector helper
 
 `packages/vscode/media/database/inspector.dex` ships with the extension; the Bazel build does not require an Android
-SDK or compile Java. After changing `DatabaseInspector.java`, rebuild and include the dex, running the helper on the
-pinned Bun (it writes next to its source, so pass the script's absolute path):
+SDK or compile Java. After changing `DatabaseInspector.java`, rebuild and include the dex. The pinned Elide CLI runs
+the TypeScript helper, compiles Java and launches D8 from the Android SDK.
 
 ```sh
-bazel run //tools/bazel/bun -- "$PWD/tools/build-database-inspector.ts"
+ANDROID_DATABASE_PLATFORM=android-36 ANDROID_DATABASE_BUILD_TOOLS=37.0.0 \
+  bazel run //:elide -- run tools/build-database-inspector.ts
 ```
 
-Requires a JDK and an Android SDK platform API 28+ with build-tools/d8. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT`
+Requires an Android SDK platform API 28+ with build-tools/d8. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT`
 when the SDK is not in a conventional location. `ANDROID_DATABASE_PLATFORM` (for example `android-36`) and
-`ANDROID_DATABASE_BUILD_TOOLS` (for example `37.0.0`) pin the build inputs; pin the JDK too for reproducibility.
+`ANDROID_DATABASE_BUILD_TOOLS` (for example `37.0.0`) pin the two SDK inputs.
 The helper targets device API 26+. Keep the source and generated dex together when updating the protocol.
 
 For device smoke verification, use an isolated debuggable app with a file-backed SQLite/Room database in WAL mode.

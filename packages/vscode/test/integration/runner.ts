@@ -28,8 +28,8 @@
  * it on the attached device or a headless emulator. Set `ELIDE_ANDROID_APP_MEMBER`, `ELIDE_ANDROID_APP_ARTIFACT`,
  * and `ELIDE_ANDROID_APP_ID` for a disposable app whose debug keystore is under `.dev`.
  *
- * Prerequisites: VS Code at /Applications/Visual Studio Code.app, `JetBrains.kotlin-server` installed in
- * ~/.vscode/extensions, `elide` installed. Usage: `bazel run //packages/vscode:integration_test`.
+ * Prerequisites: VS Code at /Applications/Visual Studio Code.app and Elide. The Komodo and build-extension
+ * scenarios run with a private extension directory. Usage: `bazel run //packages/vscode:integration_test`.
  *
  * Bazel runs the bundle of this file from the target's runfiles, which mirror the repository: the extension (manifest,
  * `dist/extension.js`, `dist-test/index.js`) two levels up, `samples/ktjvm` and `samples/workspace` under the runfiles
@@ -109,27 +109,26 @@ if (scenario === "self-build" && !process.env.ELIDE_SELF_BUILD_ROOT) {
   throw new Error("Self-build verification requires ELIDE_SELF_BUILD_ROOT naming the Elide self-build checkout");
 }
 
-// The user's extensions dir is used as-is so the already-installed JetBrains extension (1.2 GB) is reused. Komodo's
-// scenarios run without it (it is disabled for the instance), so it need not be installed.
-const extensionsDir = path.join(homedir(), ".vscode", "extensions");
-if (!komodo && !buildExtension && !readdirSync(extensionsDir).some((d) => d.startsWith("jetbrains.kotlin-server-"))) throw new Error(`JetBrains.kotlin-server is not installed in ${extensionsDir}`);
-
 // Keep macOS IPC paths short without overriding TMPDIR: the Kotlin client and JVM must agree on their port-file directory.
 const scratchRoot = process.platform === "darwin" ? "/tmp" : tmpdir();
 const userDataDir = mkdtempSync(path.join(scratchRoot, "elide-vscode-user-"));
+// Neither probe nor load the user's extensions for Komodo-only and standalone packaging tests.
+const isolated = (komodoServer && !process.env.ELIDE_KOMODO_COEXIST) || buildExtension;
+const extensionsDir = isolated ? path.join(userDataDir, "extensions") : path.join(homedir(), ".vscode", "extensions");
+if (isolated) mkdirSync(extensionsDir);
+else if (!komodoServer && !readdirSync(extensionsDir).some((d) => d.startsWith("jetbrains.kotlin-server-"))) {
+  throw new Error(`JetBrains.kotlin-server is not installed in ${extensionsDir}`);
+}
 mkdirSync(path.join(userDataDir, "User"), { recursive: true });
 writeFileSync(
   path.join(userDataDir, "User", "settings.json"),
   JSON.stringify(
     {
       "elide.sync.onManifestChange": "always",
-      // JetBrains extension setup wizard (region + data sharing) must be complete for the server to start.
-      "intellij.region": "europe",
-      "intellij.dataSharing": "none",
+      ...(!isolated ? { "intellij.region": "europe", "intellij.dataSharing": "none" } : {}),
       "security.workspace.trust.enabled": false,
       "update.mode": "none",
-      // The extensions dir is the user's, shared with their own VS Code and with runs from other worktrees: never
-      // rewrite it from a test instance.
+      // Never update shared extensions from a compatibility run.
       "extensions.autoUpdate": false,
       "extensions.autoCheckUpdates": false,
       "telemetry.telemetryLevel": "off",
@@ -329,7 +328,7 @@ try {
       // (the JetBrains server would contribute its own diagnostics, locations, `kotlin` grammar and debugger; others
       // their own formatters and providers), leaving this extension under development. ELIDE_KOMODO_COEXIST keeps them
       // enabled.
-      ...((komodoServer && !process.env.ELIDE_KOMODO_COEXIST) || buildExtension ? ["--disable-extensions"] : [])],
+      ...(isolated ? ["--disable-extensions"] : [])],
     extensionTestsEnv: {
       ELIDE_TEST_SAMPLE: sample,
       ELIDE_TEST_SCENARIO: scenario,
