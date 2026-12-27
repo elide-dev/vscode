@@ -17,6 +17,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  banda:
+    name: Build and test with Banda
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: elide-dev/banda@97f8d110c4d88e981ca3c0cb7d75881baa22a33a # v9.4.0-trufflestar.8
+      # The esbuild extension loads Bazel's own .bzl files. Pin their digest for this distribution.
+      - run: git apply .github/banda-preview-8.patch
+      - run: bazel test --config=ci //...
+
   build:
     name: Build Extension
     runs-on: ubuntu-latest

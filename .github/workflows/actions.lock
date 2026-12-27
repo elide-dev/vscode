@@ -4,9 +4,11 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/ci.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/checkout@v7'
         - 'actions/upload-artifact@v7'
         - 'bazel-contrib/setup-bazel@0.19.2'
+        - 'elide-dev/banda@97f8d110c4d88e981ca3c0cb7d75881baa22a33a'
     '.github/workflows/commitlint.yml':
         - 'actions/checkout@v7'
         - 'wagoid/commitlint-github-action@v6'
@@ -15,6 +17,11 @@ workflows:
         - 'bazel-contrib/setup-bazel@0.19.2'
         - 'googleapis/release-please-action@v5'
 dependencies:
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1':
+        ref: 'v7.0.1'
+        commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
+        owner_id: 44036562
+        repo_id: 197814629
     'actions/checkout@v7':
         ref: 'v7'
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -30,6 +37,11 @@ dependencies:
         commit: 'sha1-f34d6a05eae3c24acab7fa54587492daeaeffdab'
         owner_id: 91752542
         repo_id: 585352364
+    'elide-dev/banda@97f8d110c4d88e981ca3c0cb7d75881baa22a33a':
+        ref: 'v9.4.0-trufflestar.8'
+        commit: 'sha1-97f8d110c4d88e981ca3c0cb7d75881baa22a33a'
+        owner_id: 101684957
+        repo_id: 1497074837
     'googleapis/release-please-action@v5':
         ref: 'v5'
         commit: 'sha1-27f1e904f8f8f51ba798e71484ab92895a74d0dc'

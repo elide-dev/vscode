@@ -28,6 +28,18 @@ everything you need to build, test, and submit changes.
 
 ## Dev loop
 
+Linux CI runs `bazel test --config=ci //...` with [Banda Preview 8](https://github.com/elide-dev/banda/releases/tag/v9.4.0-trufflestar.8)
+as well as the Bazelisk version pinned in this repository. The Bazelisk job produces the VSIX artifact.
+The esbuild extension has a different transitive digest on each distribution. The Banda job applies
+a one-line lockfile patch and keeps frozen module and pnpm locks. To reproduce it in a clean
+checkout with the native `bazel` first on `PATH`, run
+
+```sh
+git apply .github/banda-preview-8.patch
+bazel test --config=ci //...
+git apply -R .github/banda-preview-8.patch
+```
+
 The build is [Bazel](https://bazel.build) with [rules_js](https://github.com/aspect-build/rules_js) and
 [rules_ts](https://github.com/aspect-build/rules_ts); npm dependencies come from the pnpm workspace
 (`pnpm-workspace.yaml`, `pnpm-lock.yaml`).
