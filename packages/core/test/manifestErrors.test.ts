@@ -38,6 +38,26 @@ Error: Project manifest is invalid or contains errors; see --help`;
     });
   });
 
+  test("the same error as `elide install` prints it, behind Pkl's banner, reads the same", () => {
+    const stderr = `elide: manifest resolution failed: –– Pkl Error ––
+Expected value of type \`Boolean\`, but got type \`String\`.
+Value: "yes"
+
+119 | compose: Boolean = false
+               ^^^^^^^
+at elide.kotlin#KotlinFeatureOptions.compose (elide:kotlin.pkl)
+
+11 | compose = "yes"
+               ^^^^^
+at elide#kotlin.features.compose (file://${manifestPath})
+
+failed to inspect project manifests: manifest evaluation failed (code -1)`;
+    expect(parseManifestError(stderr, manifestPath, read)).toEqual({
+      message: 'Expected value of type `Boolean`, but got type `String`.\nValue: "yes"',
+      locations: [{ file: manifestPath, line: 11, column: 19, endColumn: 24 }],
+    });
+  });
+
   test("an unknown property names its module by file URI; the list of alternatives is not part of the message", () => {
     const stderr = `Manifest error: Cannot find property \`kapt\` in object of type \`elide.kotlin#KotlinFeatureOptions\`.
 

@@ -25,7 +25,12 @@ export interface ManifestError {
  * it as `env`. Pkl's messages and source frames that follow are not localized.
  */
 const HEADERS = ["Manifest error:", "Manifestfehler:", "Error de manifiesto:", "Erreur de manifeste:", "Ошибка манифеста:", "Помилка маніфесту:"];
-const HEADER = new RegExp(`^(?:${HEADERS.join("|")})\\s?(.*)$`);
+/**
+ * How `elide install` reports the same failure, in English only: Pkl's own rendering, `–– Pkl Error ––` banner
+ * included, after this prefix. A sync whose model is stale evaluates the manifest in `install` first.
+ */
+const INSTALL_HEADER = "elide: manifest resolution failed: (?:[–-]+ Pkl Error [–-]+)?";
+const HEADER = new RegExp(`^(?:${HEADERS.join("|")}|${INSTALL_HEADER})\\s?(.*)$`);
 /** `elide_project_invalid_manifest` in the same locales, which Elide prints last as `Error: <text>; see --help`. */
 const GENERIC = new RegExp(`^[^:]+: (${[
   "Project manifest is invalid or contains errors",
