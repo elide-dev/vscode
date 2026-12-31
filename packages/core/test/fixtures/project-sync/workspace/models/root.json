@@ -7,10 +7,7 @@
   "workspace": {
     "root": "${ROOT}"
   },
-  "members": [
-    "${ROOT}/lib",
-    "${ROOT}/app"
-  ],
+  "members": ["${ROOT}/lib", "${ROOT}/app"],
   "inputs": [
     {
       "path": "${ROOT}/elide.pkl",
@@ -23,11 +20,14 @@
   ],
   "manifest": {
     "name": "shop",
+    "dependencies": [
+      {
+        "@type": "elide.dependencies.DependencyEntry.OfString",
+        "value": "maven:com.google.guava:guava:33.4.8-jre"
+      }
+    ],
     "workspace": {
-      "members": [
-        "lib",
-        "app"
-      ]
+      "members": ["lib", "app"]
     }
   },
   "modules": []

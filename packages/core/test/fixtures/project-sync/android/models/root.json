@@ -12,13 +12,59 @@
   ],
   "manifest": {
     "name": "notes",
+    "dependencies": [
+      {
+        "@type": "elide.dependencies.DependencyEntry.OfString",
+        "value": "maven:androidx.core:core:1.16.0"
+      }
+    ],
+    "dependencyResolution": {
+      "maven": {
+        "repositories": {
+          "google": {
+            "@type": "elide.jvm.MavenRepository.OfString",
+            "value": "https://dl.google.com/dl/android/maven2"
+          }
+        }
+      }
+    },
+    "kotlin": {
+      "compilerOptions": {
+        "jvmTarget": {
+          "@type": "elide.jvm.JvmTargetLevel.OfInt",
+          "value": 17
+        }
+      },
+      "features": {
+        "kotlinx": false,
+        "defaultPlugins": false,
+        "serialization": false,
+        "coroutines": false,
+        "atomicfu": false,
+        "powerAssert": false,
+        "metro": false,
+        "parcelize": true,
+        "reflection": false
+      }
+    },
     "android": {
       "namespace": "com.example.notes",
       "compileSdk": 36
     },
+    "sources": {
+      "main": {
+        "@type": "elide.sources.SourceSetSpec",
+        "paths": ["src/main/kotlin/**/*.kt"]
+      },
+      "test": {
+        "@type": "elide.sources.SourceSetSpec",
+        "paths": ["src/test/kotlin/**/*.kt"]
+      }
+    },
     "artifacts": {
       "app": {
-        "@type": "elide.android.AndroidApk"
+        "@type": "elide.android.AndroidApk",
+        "release": false
       }
     }
   },
@@ -29,29 +75,60 @@
       "type": "source",
       "test": false,
       "platform": "jvm",
-      "languages": [
-        "kotlin"
-      ],
-      "paths": [
-        "src/main/kotlin/**/*.kt"
-      ],
+      "languages": ["kotlin"],
+      "paths": ["src/main/kotlin/**/*.kt"],
       "resources": [],
-      "sourceRoots": [
-        "${ROOT}/src/main/kotlin"
-      ],
+      "sourceRoots": ["${ROOT}/src/main/kotlin"],
       "resourceRoots": [],
       "dependsOn": [],
       "moduleDependencies": [],
       "classpath": {
         "compile": [
-          "${ROOT}/.dev/android/libraries/androidx/core/core/1.16.0/classes.jar",
-          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.annotation/annotation-experimental/1.4.1/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/collection/collection-jvm/1.4.2/collection-jvm-1.4.2.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.core/core-viewtree/1.0.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.core/core/1.16.0/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/lifecycle/lifecycle-common/2.6.2/lifecycle-common-2.6.2.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.lifecycle/lifecycle-runtime/2.6.2/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.versionedparcelable/versionedparcelable/1.1.1/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/elide/elide-api/1.0.0/elide-api-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-parcelize-runtime/2.5.0/kotlin-parcelize-runtime-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib-common/1.6.21/kotlin-stdlib-common-1.6.21.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-android/1.6.4/kotlinx-coroutines-android-1.6.4.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.6.4/kotlinx-coroutines-core-jvm-1.6.4.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
           "${ROOT}/sdk/platforms/android-36/android.jar",
-          "${ROOT}/.dev/android/app/r-classes"
+          "${ROOT}/.dev/out/android-r-app/trees/t8de9e789d61b491bb3b08ce2/android/app/r-classes"
         ],
         "runtime": [
-          "${ROOT}/.dev/android/libraries/androidx/core/core/1.16.0/classes.jar",
-          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar"
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.annotation/annotation-experimental/1.4.1/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.arch.core/core-runtime/2.2.0/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/collection/collection-jvm/1.4.2/collection-jvm-1.4.2.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.core/core-viewtree/1.0.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.core/core/1.16.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.interpolator/interpolator/1.0.0/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/lifecycle/lifecycle-common/2.6.2/lifecycle-common-2.6.2.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.lifecycle/lifecycle-runtime/2.6.2/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.profileinstaller/profileinstaller/1.3.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.startup/startup-runtime/1.1.1/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.tracing/tracing/1.2.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.versionedparcelable/versionedparcelable/1.1.1/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/elide/elide-api/1.0.0/elide-api-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-parcelize-runtime/2.5.0/kotlin-parcelize-runtime-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib-common/1.6.21/kotlin-stdlib-common-1.6.21.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-android/1.6.4/kotlinx-coroutines-android-1.6.4.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.6.4/kotlinx-coroutines-core-jvm-1.6.4.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
         ]
       }
     },
@@ -61,20 +138,12 @@
       "type": "test",
       "test": true,
       "platform": "jvm",
-      "languages": [
-        "kotlin"
-      ],
-      "paths": [
-        "src/test/kotlin/**/*.kt"
-      ],
+      "languages": ["kotlin"],
+      "paths": ["src/test/kotlin/**/*.kt"],
       "resources": [],
-      "sourceRoots": [
-        "${ROOT}/src/test/kotlin"
-      ],
+      "sourceRoots": ["${ROOT}/src/test/kotlin"],
       "resourceRoots": [],
-      "dependsOn": [
-        "main"
-      ],
+      "dependsOn": ["main"],
       "moduleDependencies": [
         {
           "project": "${ROOT}",
@@ -84,11 +153,69 @@
       ],
       "classpath": {
         "compile": [
-          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/5.13.4/junit-jupiter-api-5.13.4.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.annotation/annotation-experimental/1.4.1/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/collection/collection-jvm/1.4.2/collection-jvm-1.4.2.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.core/core-viewtree/1.0.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.core/core/1.16.0/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/lifecycle/lifecycle-common/2.6.2/lifecycle-common-2.6.2.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.lifecycle/lifecycle-runtime/2.6.2/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.versionedparcelable/versionedparcelable/1.1.1/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/elide/elide-api/1.0.0/elide-api-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-parcelize-runtime/2.5.0/kotlin-parcelize-runtime-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib-common/1.6.21/kotlin-stdlib-common-1.6.21.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-test-junit5/2.5.0/kotlin-test-junit5-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-test/2.5.0/kotlin-test-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-android/1.6.4/kotlinx-coroutines-android-1.6.4.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.6.4/kotlinx-coroutines-core-jvm-1.6.4.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar",
           "${ROOT}/sdk/platforms/android-36/android.jar"
         ],
         "runtime": [
-          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/5.13.4/junit-jupiter-api-5.13.4.jar"
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.annotation/annotation-experimental/1.4.1/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.arch.core/core-runtime/2.2.0/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/collection/collection-jvm/1.4.2/collection-jvm-1.4.2.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.core/core-viewtree/1.0.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.core/core/1.16.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.interpolator/interpolator/1.0.0/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/androidx/lifecycle/lifecycle-common/2.6.2/lifecycle-common-2.6.2.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.lifecycle/lifecycle-runtime/2.6.2/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.profileinstaller/profileinstaller/1.3.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.startup/startup-runtime/1.1.1/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.tracing/tracing/1.2.0/classes.jar",
+          "${ROOT}/.dev/out/android-libraries/trees/t78ab9f99f403403d84492d92/android/libraries/androidx.versionedparcelable/versionedparcelable/1.1.1/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/elide/elide-api/1.0.0/elide-api-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-parcelize-runtime/2.5.0/kotlin-parcelize-runtime-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib-common/1.6.21/kotlin-stdlib-common-1.6.21.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-test-junit5/2.5.0/kotlin-test-junit5-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-test/2.5.0/kotlin-test-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-android/1.6.4/kotlinx-coroutines-android-1.6.4.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.6.4/kotlinx-coroutines-core-jvm-1.6.4.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-console/6.1.3/junit-platform-console-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-launcher/6.1.3/junit-platform-launcher-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-reporting/6.1.3/junit-platform-reporting-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar"
         ]
       }
     }

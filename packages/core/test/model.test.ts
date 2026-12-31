@@ -13,7 +13,7 @@ import {
   type ModuleModel,
   type ProjectModel,
 } from "../src/index.js";
-import { materializeSyncFixture } from "./support/syncFixture.js";
+import { ANDROIDX_CORE_CLASSES, materializeSyncFixture } from "./support/syncFixture.js";
 
 function module(name: string, kind: ModuleModel["kind"], roots: ModuleModel["contentRoots"]): ModuleModel {
   return { name, sourceSet: name, kind, contentRoots: roots, libraries: [], moduleDeps: [] };
@@ -125,18 +125,53 @@ describe("buildProjectModels", () => {
       ],
       excludedPatterns: [],
     }]);
-    expect(main.libraries).toEqual([
-      { name: "Elide: com.google.guava:guava:33.4.8-jre", scope: "compile" },
-      { name: "Elide: org.jetbrains.kotlin:kotlin-stdlib:2.3.0", scope: "compile" },
-    ]);
+    const libraries = (scope: string, coordinates: string[]) => coordinates.map((c) => ({ name: `Elide: ${c}`, scope }));
+    expect(main.libraries).toEqual(libraries("compile", [
+      "com.google.errorprone:error_prone_annotations:2.36.0",
+      "com.google.guava:failureaccess:1.0.3",
+      "com.google.guava:guava:33.4.8-jre",
+      "com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava",
+      "com.google.j2objc:j2objc-annotations:3.0.0",
+      "dev.elide:elide-api:1.0.0",
+      "dev.zacsweers.metro:runtime-jvm:1.6.1",
+      "org.jetbrains.kotlin:kotlin-reflect:2.5.0",
+      "org.jetbrains.kotlin:kotlin-stdlib:2.5.0",
+      "org.jetbrains.kotlinx:atomicfu-jvm:0.33.0",
+      "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0",
+      "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0",
+      "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.13.0",
+      "org.jetbrains:annotations:13.0",
+      "org.jspecify:jspecify:1.0.0",
+    ]));
 
+    // A test set's compile classpath already holds every entry of `main`'s, so each is a test library of its own.
     const libTest = byName(models, "lib", "lib.test");
     expect(libTest.moduleDeps).toEqual([{ project: path.join(root, "lib"), module: "lib.main", scope: "test", exported: false }]);
-    expect(libTest.libraries).toEqual([
-      { name: "Elide: org.junit.jupiter:junit-jupiter-api:5.13.4", scope: "test" },
-      { name: "Elide: com.google.guava:guava:33.4.8-jre", scope: "compile" },
-      { name: "Elide: org.jetbrains.kotlin:kotlin-stdlib:2.3.0", scope: "compile" },
-    ]);
+    expect(libTest.libraries).toEqual(libraries("test", [
+      "com.google.errorprone:error_prone_annotations:2.36.0",
+      "com.google.guava:failureaccess:1.0.3",
+      "com.google.guava:guava:33.4.8-jre",
+      "com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava",
+      "com.google.j2objc:j2objc-annotations:3.0.0",
+      "dev.elide:elide-api:1.0.0",
+      "dev.zacsweers.metro:runtime-jvm:1.6.1",
+      "org.apiguardian:apiguardian-api:1.1.2",
+      "org.jetbrains.kotlin:kotlin-reflect:2.5.0",
+      "org.jetbrains.kotlin:kotlin-stdlib:2.5.0",
+      "org.jetbrains.kotlin:kotlin-test-junit5:2.5.0",
+      "org.jetbrains.kotlin:kotlin-test:2.5.0",
+      "org.jetbrains.kotlinx:atomicfu-jvm:0.33.0",
+      "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0",
+      "org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:1.11.0",
+      "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0",
+      "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.13.0",
+      "org.jetbrains:annotations:13.0",
+      "org.jspecify:jspecify:1.0.0",
+      "org.junit.jupiter:junit-jupiter-api:6.1.3",
+      "org.junit.jupiter:junit-jupiter-params:6.1.3",
+      "org.junit.platform:junit-platform-commons:6.1.3",
+      "org.opentest4j:opentest4j:1.3.0",
+    ]));
 
     const appMain = byName(models, "app", "app.main");
     expect(appMain.moduleDeps).toEqual([{ project: path.join(root, "lib"), module: "lib.main", scope: "compile", exported: true }]);
@@ -247,7 +282,7 @@ describe("buildProjectModels", () => {
 
   test("an Android library that is not unpacked, or R that was never generated, is built and the model written again", async () => {
     const unpacked = fixture("android");
-    rmSync(path.join(unpacked, ".dev/android/libraries/androidx/core/core/1.16.0/classes.jar"));
+    rmSync(path.join(unpacked, ANDROIDX_CORE_CLASSES));
     const libraries = standIn(unpacked);
     await build(libraries.cli);
     const log = libraries.argv();
@@ -255,7 +290,7 @@ describe("buildProjectModels", () => {
     expect(log.indexOf("install")).toBeGreaterThan(log.indexOf("build android-libraries"));
 
     const generated = fixture("android");
-    rmSync(path.join(generated, ".dev/android/app/r-classes"), { recursive: true });
+    rmSync(path.join(generated, ".dev/out/android-r-app/trees/t8de9e789d61b491bb3b08ce2/android/app/r-classes"), { recursive: true });
     const r = standIn(generated);
     await build(r.cli);
     const rLog = r.argv();

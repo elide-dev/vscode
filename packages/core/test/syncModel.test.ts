@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describeSyncProblem, readSyncModel, readSyncedProjects, syncModelFile } from "../src/index.js";
-import { materializeSyncFixture } from "./support/syncFixture.js";
+import { ANDROIDX_CORE_CLASSES, materializeSyncFixture } from "./support/syncFixture.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -149,7 +149,7 @@ describe("readSyncModel", () => {
     expect((await readSyncModel(path.join(root, "lib"), "1.7.0")).problem).toMatchObject({ kind: "stale", changed: [], missing: [guava] });
 
     const android = fixture("android");
-    rmSync(path.join(android, ".dev/android/libraries/androidx/core/core/1.16.0/classes.jar"));
+    rmSync(path.join(android, ANDROIDX_CORE_CLASSES));
     expect((await readSyncModel(android, "1.7.0")).problem).toBeUndefined();
   });
 });
