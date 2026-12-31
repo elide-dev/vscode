@@ -1,5 +1,19 @@
-import { describe, expect, test } from "bun:test";
-import { splitSharedContentRoots, type ModuleModel } from "../src/index.js";
+import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  ElideCli,
+  ProjectModelError,
+  buildProjectModels,
+  distributionAt,
+  splitSharedContentRoots,
+  syncModelFile,
+  type ModuleModel,
+  type ProjectModel,
+} from "../src/index.js";
+import { materializeSyncFixture } from "./support/syncFixture.js";
 
 function module(name: string, kind: ModuleModel["kind"], roots: ModuleModel["contentRoots"]): ModuleModel {
   return { name, sourceSet: name, kind, contentRoots: roots, libraries: [], moduleDeps: [] };
@@ -24,5 +38,228 @@ describe("splitSharedContentRoots", () => {
     splitSharedContentRoots([main, test]);
     expect(main.contentRoots[0]!.path).toBe("/p/lib");
     expect(test.contentRoots[0]!.path).toBe("/p/tests");
+  });
+});
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+function fixture(name: "workspace" | "android"): string {
+  const { root, dispose } = materializeSyncFixture(name);
+  cleanups.push(dispose);
+  return root;
+}
+
+function tempDir(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/**
+ * A stand-in `elide` for the project at `root`, logging every invocation. `install` runs `<home>/install-hook` when
+ * one is written (absent, the install changes nothing); `project export` prints `<home>/export.json` when written.
+ */
+function standIn(root: string) {
+  const home = tempDir("elide-home-");
+  const log = path.join(home, "argv.log");
+  mkdirSync(path.join(home, "bin"));
+  writeFileSync(
+    path.join(home, "bin", "elide"),
+    `#!/bin/sh
+echo "$*" >> "${log}"
+case "$*" in
+  "info --json") echo '{"version":"1.7.0","components":{},"globalFlags":[],"commands":{}}' ;;
+  install*) if [ -x "${home}/install-hook" ]; then "${home}/install-hook" || exit 1; fi ;;
+  "toolchain list --json") echo '{}' ;;
+  "build --inspect") ;;
+  build*) exit 0 ;;
+  "project export") if [ -f "${home}/export.json" ]; then cat "${home}/export.json"; else echo '{"name":"plain"}'; fi ;;
+  *) echo "elide $1: unknown" >&2; exit 2 ;;
+esac
+`,
+  );
+  chmodSync(path.join(home, "bin", "elide"), 0o755);
+  return {
+    home,
+    cli: new ElideCli(distributionAt(home), root),
+    argv: (): string[] => readFileSync(log, "utf8").trim().split("\n"),
+    hook: (script: string) => {
+      writeFileSync(path.join(home, "install-hook"), `#!/bin/sh\n${script}\n`);
+      chmodSync(path.join(home, "install-hook"), 0o755);
+    },
+  };
+}
+
+const build = (cli: ElideCli) => buildProjectModels(cli, { jdk: { override: "/nonexistent" } });
+
+const byName = (models: ProjectModel[], project: string, module: string): ModuleModel =>
+  models.find((m) => m.name === project)!.modules.find((m) => m.name === module)!;
+
+const libraryNames = (models: ProjectModel[], project: string, module: string) => byName(models, project, module).libraries;
+
+describe("buildProjectModels", () => {
+  test("a fresh workspace is imported from its project models without installing", async () => {
+    const root = fixture("workspace");
+    const { cli, argv } = standIn(root);
+    const models = await build(cli);
+
+    expect(argv()).not.toContain("install");
+    expect(models.map((m) => m.name)).toEqual(["shop", "lib", "app"]);
+    const [shop, lib, app] = models as [ProjectModel, ProjectModel, ProjectModel];
+    expect(shop.modules).toEqual([]);
+    expect(shop.members).toEqual([path.join(root, "lib"), path.join(root, "app")]);
+    expect(lib.workspaceRoot).toBe(root);
+    expect(app.inputs).toEqual([path.join(root, "app/elide.pkl"), path.join(root, "elide.pkl"), path.join(root, "versions.pkl")]);
+    expect(app.entrypoints).toEqual([{ kind: "jvmMain", value: "shop.app.MainKt" }]);
+
+    const main = byName(models, "lib", "lib.main");
+    expect(main.contentRoots).toEqual([{
+      path: path.join(root, "lib/src/main"),
+      sourceRoots: [
+        { path: path.join(root, "lib/src/main/java"), kind: "source" },
+        { path: path.join(root, "lib/src/main/kotlin"), kind: "source" },
+        { path: path.join(root, "lib/src/main/resources"), kind: "resource" },
+      ],
+      excludedPatterns: [],
+    }]);
+    expect(main.libraries).toEqual([
+      { name: "Elide: com.google.guava:guava:33.4.8-jre", scope: "compile" },
+      { name: "Elide: org.jetbrains.kotlin:kotlin-stdlib:2.3.0", scope: "compile" },
+    ]);
+
+    const libTest = byName(models, "lib", "lib.test");
+    expect(libTest.moduleDeps).toEqual([{ project: path.join(root, "lib"), module: "lib.main", scope: "test", exported: false }]);
+    expect(libTest.libraries).toEqual([
+      { name: "Elide: org.junit.jupiter:junit-jupiter-api:5.13.4", scope: "test" },
+      { name: "Elide: com.google.guava:guava:33.4.8-jre", scope: "compile" },
+      { name: "Elide: org.jetbrains.kotlin:kotlin-stdlib:2.3.0", scope: "compile" },
+    ]);
+
+    const appMain = byName(models, "app", "app.main");
+    expect(appMain.moduleDeps).toEqual([{ project: path.join(root, "lib"), module: "lib.main", scope: "compile", exported: true }]);
+    expect(app.libraries.some((l) => l.classes.includes("/.dev/artifacts/"))).toBe(false);
+    expect(byName(models, "app", "app.test").moduleDeps).toEqual([
+      { project: path.join(root, "app"), module: "app.main", scope: "test", exported: false },
+      { project: path.join(root, "lib"), module: "lib.main", scope: "test", exported: true },
+    ]);
+  });
+
+  test("a forced install runs even when the model is current", async () => {
+    const root = fixture("workspace");
+    const { cli, argv } = standIn(root);
+    await buildProjectModels(cli, { forceInstall: true, jdk: { override: "/nonexistent" } });
+    expect(argv().filter((args) => args.startsWith("install"))).toHaveLength(1);
+  });
+
+  test("a stale model is installed again, and an install that leaves it stale fails the sync", async () => {
+    const root = fixture("workspace");
+    const { cli, argv, home, hook } = standIn(root);
+    const versions = `guava = "33.5.0-jre"\n`;
+    writeFileSync(path.join(root, "versions.pkl"), versions);
+    const digest = createHash("sha256").update(versions).digest("hex");
+    mkdirSync(path.join(home, "next"));
+    const copies = ["", "lib", "app"].map((project) => {
+      const file = syncModelFile(path.join(root, project));
+      const model = JSON.parse(readFileSync(file, "utf8"));
+      for (const input of model.inputs) if (input.path.endsWith("/versions.pkl")) input.sha256 = digest;
+      const next = path.join(home, "next", `${project || "root"}.json`);
+      writeFileSync(next, JSON.stringify(model));
+      return `cp "${next}" "${file}"`;
+    });
+    hook(copies.join("\n"));
+    expect((await build(cli)).map((m) => m.name)).toEqual(["shop", "lib", "app"]);
+    expect(argv().filter((args) => args.startsWith("install"))).toHaveLength(1);
+
+    const untouched = fixture("workspace");
+    writeFileSync(path.join(untouched, "versions.pkl"), versions);
+    const error = await build(standIn(untouched).cli).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProjectModelError);
+    expect((error as ProjectModelError).problem.kind).toBe("stale");
+  });
+
+  test("a copied checkout fails the sync before any of its paths is imported", async () => {
+    const root = fixture("workspace");
+    const copy = tempDir("elide-sync-copy-");
+    cpSync(root, copy, { recursive: true });
+    const error = await build(standIn(copy).cli).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProjectModelError);
+    expect((error as ProjectModelError).problem).toMatchObject({ kind: "foreign", root });
+  });
+
+  test("a project Elide writes no model for imports no modules; one with JVM work fails the sync", async () => {
+    const plain = tempDir("elide-sync-plain-");
+    const models = await build(standIn(plain).cli);
+    expect(models).toHaveLength(1);
+    expect(models[0]!.modules).toEqual([]);
+    expect(models[0]!.warnings.some((w) => /wrote no project model/.test(w))).toBe(true);
+
+    const android = tempDir("elide-sync-android-");
+    const { cli, home } = standIn(android);
+    writeFileSync(path.join(home, "export.json"), JSON.stringify({ name: "a", android: { compileSdk: 36 } }));
+    const error = await build(cli).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProjectModelError);
+    expect((error as ProjectModelError).problem.kind).toBe("missing");
+  });
+
+  test("only JVM source sets of a known kind become modules", async () => {
+    const root = fixture("workspace");
+    const file = syncModelFile(path.join(root, "lib"));
+    const model = JSON.parse(readFileSync(file, "utf8"));
+    const set = (sourceSet: string, type: string, platform: string) => ({
+      name: `lib.${sourceSet}`,
+      sourceSet,
+      type,
+      test: false,
+      platform,
+      languages: ["kotlin"],
+      paths: [`src/${sourceSet}/kotlin/**/*.kt`],
+      resources: [],
+      sourceRoots: [path.join(root, "lib/src", sourceSet, "kotlin")],
+      resourceRoots: [],
+      dependsOn: [],
+      moduleDependencies: [],
+      classpath: { compile: [], runtime: [] },
+    });
+    model.modules.push(set("iosMain", "source", "ios"), set("tools", "other", "jvm"));
+    writeFileSync(file, JSON.stringify(model));
+    const models = await build(standIn(root).cli);
+    expect(models.find((m) => m.name === "lib")!.modules.map((m) => m.name)).toEqual(["lib.main", "lib.test"]);
+  });
+
+  test("an Android project imports the framework and R from its model without building", async () => {
+    const root = fixture("android");
+    const { cli, argv } = standIn(root);
+    const models = await build(cli);
+    const names = libraryNames(models, "notes", "notes.main").map((l) => l.name);
+    expect(names).toEqual(expect.arrayContaining([
+      "Elide: androidx.core:core:1.16.0",
+      "Elide: Android API 36 platform",
+      "Elide: Android resources of app",
+    ]));
+    expect(models[0]!.android?.compileSdk).toBe(36);
+    expect(models[0]!.android?.targets.map((t) => [t.name, t.kind])).toEqual([["app", "apk"]]);
+    expect(argv()).not.toContain("build android-libraries");
+    expect(argv()).not.toContain("install");
+  });
+
+  test("an Android library that is not unpacked, or R that was never generated, is built and the model written again", async () => {
+    const unpacked = fixture("android");
+    rmSync(path.join(unpacked, ".dev/android/libraries/androidx/core/core/1.16.0/classes.jar"));
+    const libraries = standIn(unpacked);
+    await build(libraries.cli);
+    const log = libraries.argv();
+    expect(log.indexOf("build android-libraries")).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf("install")).toBeGreaterThan(log.indexOf("build android-libraries"));
+
+    const generated = fixture("android");
+    rmSync(path.join(generated, ".dev/android/app/r-classes"), { recursive: true });
+    const r = standIn(generated);
+    await build(r.cli);
+    const rLog = r.argv();
+    expect(rLog.indexOf("build android-r-app")).toBeGreaterThanOrEqual(0);
+    expect(rLog.indexOf("install")).toBeGreaterThan(rLog.indexOf("build android-r-app"));
   });
 });

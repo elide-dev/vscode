@@ -1,0 +1,15 @@
+amends "elide:project.pkl"
+import "versions.pkl" as versions
+
+name = "shop"
+
+workspace {
+  members {
+    "lib"
+    "app"
+  }
+}
+
+dependencies {
+  "maven:com.google.guava:guava:\(versions.guava)"
+}

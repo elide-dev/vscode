@@ -12,10 +12,11 @@ is referenced anywhere in this package.
 | `buildOutput.ts` | Read what Elide reports about a build: `ELIDE_PROGRESS=json` records, and the text an older CLI prints. |
 | `timeline.ts`, `commandTimeline.ts` | Time an operation as a tree of steps, and follow each CLI process it starts as a step with its build tasks, their progress and a live status line. |
 | `manifest.ts` | Decode the exported project JSON into a typed manifest: source sets, Kotlin compiler options, entrypoints, JVM settings. |
-| `sourceRoots.ts`, `libraries.ts` | Derive source roots and resolve classpath entries into libraries with attached `-sources.jar` / `-javadoc.jar`. |
+| `syncModel.ts` | Read the project model `elide install` writes (`.dev/sync/project.json`, `elide.project.sync` v1), refusing one that is missing, unreadable, of another version, copied from another checkout, or stale. |
+| `sourceRoots.ts`, `libraries.ts` | Group source roots into content roots and resolve classpath entries into libraries with attached `-sources.jar` / `-javadoc.jar`. |
 | `jdk.ts` | Discover installed JDKs (SDKMAN, macOS, Linux, Windows locations) and pick one matching the project's `jvm.target`. |
-| `model.ts` | The resulting project model: projects, modules, libraries, SDK. |
-| `workspace.ts` | Elide workspaces: members declared by a manifest, sibling artifacts on a member's classpath and the source sets behind them. |
+| `model.ts` | The editor's project model built from Elide's: projects, modules, libraries, module edges, SDK. |
+| `workspace.ts` | Elide workspaces: members declared by a manifest, and the sibling build outputs on a member's classpath. |
 | `pkl.ts` | Read and edit `elide.pkl` as text, for what the exported project model cannot answer (artifact source positions, the workspace above a folder). |
 | `kotlinLsp.ts` | Emit the JSON workspace (`workspace.json`) consumed by the JetBrains Kotlin language server. |
 | `komodoLsp.ts` | Emit the Komodo project manifest (`project.properties`) that Komodo's language server (`komodo`) analyzes, with the compiler plugins it needs. |
@@ -35,9 +36,9 @@ import { ElideCli, buildProjectModels, resolveElideDistribution, writeKotlinLspW
 
 const distribution = resolveElideDistribution();
 const cli = new ElideCli(distribution, projectRoot);
-const manifest = await cli.manifest();
-// The project first, then the members its manifest declares when it is the root of an Elide workspace.
-const models = await buildProjectModels(cli, manifest);
+// The project first, then the members it declares when it is the root of an Elide workspace. Requires an Elide
+// that writes the project model during `elide install`.
+const models = await buildProjectModels(cli);
 await writeKotlinLspWorkspace(models, workspaceRoot);
 ```
 

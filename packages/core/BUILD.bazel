@@ -45,6 +45,7 @@ ts_project(
         "src/pkl.ts",
         "src/reports.ts",
         "src/sourceRoots.ts",
+        "src/syncModel.ts",
         "src/tap.ts",
         "src/timeline.ts",
         "src/version.ts",

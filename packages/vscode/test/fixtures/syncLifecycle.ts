@@ -134,11 +134,8 @@ mock.module("@elide/ide-core", () => ({
     async capabilities() {
       return { version: "1.7.0", components: {}, globalFlags: [], commands: {} };
     }
-    async manifest() {
-      return {};
-    }
   },
-  buildProjectModels: (cli: { root: string }, _manifest: unknown, options: core.BuildModelOptions) => {
+  buildProjectModels: (cli: { root: string }, options: core.BuildModelOptions) => {
     builds.push({ root: cli.root, options });
     return build(cli.root, options);
   },

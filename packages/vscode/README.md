@@ -11,10 +11,12 @@ test, and debug commands are available from the editor.
 
 ## Features
 
-- **Project sync.** Opening a folder with `elide.pkl` resolves the manifest, installs dependencies when the lockfile is
-  stale, and reads the compile classpath of every source set. Modern Elide's resolved source export supplies
-  conventional roots such as `src/main/kotlin` for all members in one call, while retaining explicit selectors.
-  Manifests nested inside another project (vendored checkouts, samples) are separate builds and are not imported,
+- **Project sync.** Opening a folder with `elide.pkl` imports the project model `elide install` writes
+  (`.dev/sync/project.json`): source sets with their resolved roots, classpaths, and the modules each compiles
+  against, for the root and every member. A model that is missing, out of date (a manifest or a Pkl module it reads
+  changed, a dependency is gone, another Elide wrote it) or copied from another checkout is repaired by one
+  `elide install`; one still unusable afterwards fails the sync with **Sync Again**. Manifests nested inside another
+  project (vendored checkouts, samples) are separate builds and are not imported,
   unless that project declares them as workspace members. Build outputs the model points into (generated sources,
   Android `R` and unpacked libraries) live in Elide's task trees under `.dev/out`; a build run outside a sync, in a
   terminal say, that moves them syncs the folder again without asking. A missing Elide component or pinned release
@@ -86,7 +88,7 @@ test, and debug commands are available from the editor.
 
 | | |
 | --- | --- |
-| [Elide](https://elide.dev) **1.7.0+** | Found via `elide.home`, `$ELIDE_HOME`, the platform install locations, or `PATH`. A project pinning an older release (`.elideversion`) is refused with the version found. |
+| [Elide](https://elide.dev) **1.7.0+**, writing the project model | Found via `elide.home`, `$ELIDE_HOME`, the platform install locations, or `PATH`. A project pinning an older release (`.elideversion`) is refused with the version found. A release whose `elide install` writes no project model imports no modules for a project without JVM work, and fails the sync for one with it. |
 | **Kotlin by JetBrains** (`JetBrains.kotlin-server`, ≥ 0.0.11), for the default language server | Install it from the Marketplace and complete its region/data-sharing prompt. Not needed with Komodo, which requires an explicit native bundle or an Elide CLI implementing managed Komodo commands. |
 | A JDK | `$JAVA_HOME`, SDKMAN, `/Library/Java/JavaVirtualMachines`, `/usr/lib/jvm`, or `elide.jdk.home`. Elide's bundled JDK image cannot be used for symbol resolution: it ships without a `release` file. |
 | An Android SDK, for Android projects | `android.sdk` in the manifest, `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, or where the SDK installs itself on this platform. `Elide: Install Android SDK Components` installs what a build is missing. |

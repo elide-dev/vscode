@@ -1,0 +1,111 @@
+{
+  "format": "elide.project.sync",
+  "version": 1,
+  "elide": "1.7.0",
+  "name": "lib",
+  "root": "${ROOT}/lib",
+  "workspace": {
+    "root": "${ROOT}",
+    "member": "lib"
+  },
+  "inputs": [
+    {
+      "path": "${ROOT}/elide.pkl",
+      "sha256": "5224cfada331c3b621e376535f201fef543c46e585e0503ae8efba8cd1989f87"
+    },
+    {
+      "path": "${ROOT}/lib/elide.pkl",
+      "sha256": "caf1918c5f0b5bbf10f5c68ccfd80e33dd067b3bcf46c05849161ff6750f81f2"
+    },
+    {
+      "path": "${ROOT}/versions.pkl",
+      "sha256": "7efe10eeb059362e824b95dde79fca379515631d78cc662bd526588d00bc93d5"
+    }
+  ],
+  "manifest": {
+    "name": "lib",
+    "artifacts": {
+      "lib": {
+        "@type": "elide.jvm.Jar",
+        "sources": [
+          "main"
+        ]
+      }
+    }
+  },
+  "modules": [
+    {
+      "name": "lib.main",
+      "sourceSet": "main",
+      "type": "source",
+      "test": false,
+      "platform": "jvm",
+      "languages": [
+        "java",
+        "kotlin"
+      ],
+      "paths": [
+        "src/main/java/**/*.java",
+        "src/main/kotlin/**/*.kt"
+      ],
+      "resources": [
+        "src/main/resources"
+      ],
+      "sourceRoots": [
+        "${ROOT}/lib/src/main/java",
+        "${ROOT}/lib/src/main/kotlin"
+      ],
+      "resourceRoots": [
+        "${ROOT}/lib/src/main/resources"
+      ],
+      "dependsOn": [],
+      "moduleDependencies": [],
+      "classpath": {
+        "compile": [
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar"
+        ],
+        "runtime": [
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar"
+        ]
+      }
+    },
+    {
+      "name": "lib.test",
+      "sourceSet": "test",
+      "type": "test",
+      "test": true,
+      "platform": "jvm",
+      "languages": [
+        "kotlin"
+      ],
+      "paths": [
+        "src/test/kotlin/**/*.kt"
+      ],
+      "resources": [],
+      "sourceRoots": [
+        "${ROOT}/lib/src/test/kotlin"
+      ],
+      "resourceRoots": [],
+      "dependsOn": [
+        "main"
+      ],
+      "moduleDependencies": [
+        {
+          "project": "${ROOT}/lib",
+          "sourceSet": "main",
+          "scope": "test"
+        }
+      ],
+      "classpath": {
+        "compile": [
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/5.13.4/junit-jupiter-api-5.13.4.jar"
+        ],
+        "runtime": [
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/5.13.4/junit-jupiter-api-5.13.4.jar"
+        ]
+      }
+    }
+  ]
+}

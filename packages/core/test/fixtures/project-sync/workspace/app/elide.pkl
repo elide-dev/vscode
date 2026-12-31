@@ -1,0 +1,32 @@
+amends "elide:project.pkl"
+import "elide:jvm.pkl" as Jvm
+import "elide:sources.pkl" as Sources
+
+name = "app"
+
+jvm {
+  main = "shop.app.MainKt"
+}
+
+sources {
+  ["main"] = new Sources.SourceSetSpec {
+    paths {
+      "src/main/kotlin/**/*.kt"
+    }
+  }
+  ["test"] = new Sources.SourceSetSpec {
+    paths {
+      "src/test/kotlin/**/*.kt"
+    }
+  }
+}
+
+dependencies {
+  module.project("lib")
+}
+
+artifacts {
+  ["app"] = new Jvm.Jar {
+    sources { "main" }
+  }
+}

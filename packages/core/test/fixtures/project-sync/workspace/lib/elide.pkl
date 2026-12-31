@@ -1,0 +1,29 @@
+amends "elide:project.pkl"
+import "elide:jvm.pkl" as Jvm
+import "elide:sources.pkl" as Sources
+
+name = "lib"
+
+sources {
+  ["main"] = new Sources.SourceSetSpec {
+    paths {
+      "src/main/java/**/*.java"
+      "src/main/kotlin/**/*.kt"
+    }
+  }
+  ["test"] = new Sources.SourceSetSpec {
+    paths {
+      "src/test/kotlin/**/*.kt"
+    }
+  }
+}
+
+dependencies {
+  "maven:com.google.guava:guava"
+}
+
+artifacts {
+  ["lib"] = new Jvm.Jar {
+    sources { "main" }
+  }
+}

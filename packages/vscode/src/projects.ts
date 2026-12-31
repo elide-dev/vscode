@@ -10,6 +10,7 @@ import {
   InvalidElideHomeError,
   MANIFEST_NAME,
   ManifestParseError,
+  ProjectModelError,
   UnsupportedElideVersionError,
   WORKSPACE_JSON,
   buildProjectModels,
@@ -495,7 +496,7 @@ export class ElideWorkspace implements vscode.Disposable {
   async refreshModules(): Promise<void> {
     const generation = ++this.modulesGeneration;
     const projects = this.projects;
-    const modules = await projectModules(projects);
+    const modules = await projectModules(projects.map((p) => ({ root: p.root, manifestPath: p.manifestPath, workspaceRoot: p.workspaceRoot, inputs: p.model?.inputs })));
     if (generation !== this.modulesGeneration) return;
     for (const project of projects) project.modules = modules.get(project.root);
     this.modulesChanged.fire();
@@ -665,7 +666,8 @@ export class ElideWorkspace implements vscode.Disposable {
     const notification = this.notifyProgress(folder, sync, cancel);
 
     try {
-      await this.runSync(state, sync, controller.signal, state.installedMarks !== marks);
+      // A build moved the trees the model's classpaths point into; only a new install rewrites them.
+      await this.runSync(state, sync, controller.signal, state.installedMarks !== marks || reason === "outputs");
       sync.end("succeeded");
       this.ui.log(`sync ${folder.name} finished in ${formatDuration(sync.durationMs)}`);
       for (const row of timelineBreakdown(sync)) this.ui.log(`  ${row}`);
@@ -779,26 +781,23 @@ export class ElideWorkspace implements vscode.Disposable {
         const { version } = await cli.capabilities({ onCommand, signal });
         this.ui.log(`  [${rel}] elide ${version}`);
         if (!isSupportedElideVersion(version)) throw new UnsupportedElideVersionError(version);
-        begin("Reading the project manifest");
-        const manifest = await cli.manifest({ onCommand, signal });
         const options: BuildModelOptions = { onCommand, onProject, signal, onProgress: begin, jdk: { override: config.jdkHome } };
-        // The classifier set is applied by `elide install --slim --with …`, which the lockfile check cannot see:
+        // The classifier set is applied by `elide install --slim --with …`, which the project model does not record:
         // force an install whenever it differs from the set this project was last resolved with. So is a change since
-        // the last sync: any `elide` command run after it, such as a superseded sync's classpath query, rewrites the
-        // lockfile, which then looks newer than the edit.
+        // the last sync, which may touch what the model's inputs do not cover (build flags, `.elideversion`).
         const key = `${INSTALL_CLASSIFIERS_KEY}:${project.root}`;
         const requested = JSON.stringify(classifiers);
         const forceInstall = changed || this.state.get<string>(key) !== requested;
         let resolved: ProjectModel[];
         try {
-          resolved = await buildProjectModels(cli, manifest, { ...options, installWith: classifiers, forceInstall });
+          resolved = await buildProjectModels(cli, { ...options, installWith: classifiers, forceInstall });
         } catch (e) {
           // Only a release without `--slim`/`--with` gets its defaults instead; any other install failure is the sync's.
           if (!(e instanceof ElideCommandFailedError && e.args[0] === "install" && rejectedOption(e, ["--slim", "--with"]))) throw e;
           this.ui.log(`  [${rel}] elide install rejected the classifier flags; retrying with the CLI defaults`);
           step.end("failed", "classifier flags rejected; retrying with the CLI defaults");
           step = parent;
-          resolved = await buildProjectModels(cli, manifest, { ...options, forceInstall });
+          resolved = await buildProjectModels(cli, { ...options, forceInstall });
         }
         if (step !== parent) step.end();
         step = parent;
@@ -1127,6 +1126,18 @@ export class ElideWorkspace implements vscode.Disposable {
     if (e instanceof UnsupportedElideVersionError) {
       void vscode.window.showErrorMessage(e.message, "Installation docs").then((pick) => {
         if (pick) void vscode.env.openExternal(vscode.Uri.parse(INSTALL_DOCS));
+      });
+      return;
+    }
+    if (e instanceof ProjectModelError) {
+      void vscode.window.showErrorMessage(`Elide: ${e.message}`, "Sync Again", "Installation docs", "Show Log").then((pick) => {
+        if (pick === "Sync Again") {
+          // A folder marked stale installs again, which rewrites the model.
+          this.markStale(folder);
+          void this.syncFolder(folder, "manual");
+        }
+        if (pick === "Installation docs") void vscode.env.openExternal(vscode.Uri.parse(INSTALL_DOCS));
+        if (pick === "Show Log") void this.ui.activity.openLog(sync);
       });
       return;
     }

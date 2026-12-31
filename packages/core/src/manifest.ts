@@ -37,34 +37,12 @@ export interface Manifest {
    * are exactly two layers deep.
    */
   workspaceMembers: string[];
-  /**
-   * Every `project("name")` reference that puts the other project on a JVM classpath of this one, distinct, in
-   * declaration order: the project's `dependencies`, then each source set's.
-   */
-  projectReferences: ProjectReference[];
   /** JAR artifacts, keyed by the name they are declared under. */
   jars: Record<string, JarArtifact>;
   /** Android application, bundle, library and dynamic-feature artifacts. */
   androidTargets: Record<string, AndroidArtifact>;
   /** Compile tasks must run during sync to expose annotation-processor generated declarations. */
   hasAnnotationProcessors?: boolean;
-}
-
-/**
- * A reference from one project of a workspace to an artifact another one builds: `project("core")`, or
- * `project("core").artifact("fat")`.
- */
-export interface ProjectReference {
-  /** Name of the project declaring the artifact. */
-  project: string;
-  /** Name of the artifact; absent when the reference leaves the choice to a project declaring exactly one JAR. */
-  artifact?: string;
-  /** Whether only the tests consume it: a test selection, or a test source set's own `dependencies`. */
-  test: boolean;
-  /** `deps.compileOnly(…)` outside the tests: on the compile path only. */
-  provided: boolean;
-  /** The source set whose own `dependencies` declare it; absent for the project's `dependencies`. */
-  sourceSet?: string;
 }
 
 /** A `Jvm.Jar` entry of the manifest's `artifacts`. */
@@ -223,66 +201,10 @@ function stringMap(v: unknown): Record<string, string> {
   return out;
 }
 
-/** Group uses whose `project(…)` members reach no JVM classpath of this project. */
-const NON_CLASSPATH_USES = new Set(["taskInputs", "kotlinCompilerPlugin", "annotationProcessor", "rewriteRecipe", "javascriptDev", "pythonExtra"]);
-/** Group selections no JVM module of this project consumes. */
-const NON_JVM_SELECTIONS = new Set(["androidInstrumentedTests", "kotlinNative"]);
-const TEST_SELECTIONS = new Set(["jvmHostTests", "tests"]);
-
 const DEPENDENCY_GROUP = "elide.dependencies.DependencyGroup";
-
-function projectArtifact(entry: unknown): { project: string; artifact?: string } | undefined {
-  if (!isObject(entry) || !typeTag(entry).endsWith(".OfProjectArtifact") || !isObject(entry.value)) return undefined;
-  const { project, artifact } = entry.value;
-  return typeof project === "string" ? { project, ...(typeof artifact === "string" ? { artifact } : {}) } : undefined;
-}
 
 function kindOf(v: unknown): string | undefined {
   return isObject(v) && typeof v.kind === "string" ? v.kind : undefined;
-}
-
-/** Each `project(…)` reference of `entries`, with the `use` and `consumers` kinds of the group holding it. */
-function* references(entries: unknown): Generator<{ reference: { project: string; artifact?: string }; use?: string; sel?: string }> {
-  if (!Array.isArray(entries)) return;
-  for (const entry of entries) {
-    if (isObject(entry) && typeTag(entry) === DEPENDENCY_GROUP) {
-      const use = kindOf(entry.use);
-      const sel = kindOf(entry.consumers);
-      for (const member of Array.isArray(entry.requests) ? entry.requests : []) {
-        const reference = projectArtifact(member);
-        if (reference) yield { reference, ...(use ? { use } : {}), ...(sel ? { sel } : {}) };
-      }
-      continue;
-    }
-    const reference = projectArtifact(entry);
-    if (reference) yield { reference };
-  }
-}
-
-/** The JVM-classpath `project(…)` references of the project's and each source set's `dependencies`. */
-function decodeProjectReferences(raw: Json): ProjectReference[] {
-  const found: ProjectReference[] = [];
-  const seen = new Set<string>();
-  const lists: [unknown, string | undefined][] = [[raw.dependencies, undefined]];
-  if (isObject(raw.sources)) {
-    for (const [name, set] of Object.entries(raw.sources)) if (isObject(set)) lists.push([set.dependencies, name]);
-  }
-  for (const [entries, owner] of lists) {
-    // Elide reads a set's type as declared, else inferred from its name (`spec.type ?: inferType(name)`).
-    const declared = owner !== undefined && isObject(raw.sources) && isObject(raw.sources[owner]) ? raw.sources[owner].type : undefined;
-    const ownerIsTest = owner !== undefined && (typeof declared === "string" ? declared === "test" : ["test", "tests"].includes(owner.toLowerCase()));
-    for (const { reference, use, sel } of references(entries)) {
-      if (use && NON_CLASSPATH_USES.has(use)) continue;
-      if ((sel && NON_JVM_SELECTIONS.has(sel)) || owner === "androidTest") continue;
-      const test = (sel !== undefined && TEST_SELECTIONS.has(sel)) || ownerIsTest;
-      const decoded: ProjectReference = { ...reference, test, provided: !test && use === "compileOnly", ...(owner ? { sourceSet: owner } : {}) };
-      const key = JSON.stringify(decoded);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      found.push(decoded);
-    }
-  }
-  return found;
 }
 
 /** Whether some `dependencies` list holds an `annotationProcessor` group with requests. */
@@ -454,6 +376,14 @@ export function decodeManifest(text: string): Manifest {
   } catch (e) {
     throw new ManifestParseError(e instanceof Error ? e.message : String(e), e);
   }
+  return decodeManifestValue(raw);
+}
+
+/**
+ * Decode an already parsed `elide project export` document, such as the `manifest` of a project model. Throws
+ * {@link ManifestParseError} when it is not an object.
+ */
+export function decodeManifestValue(raw: unknown): Manifest {
   if (!isObject(raw)) throw new ManifestParseError("top-level value is not an object");
 
   const sources: Record<string, SourceSet> = {};
@@ -529,7 +459,6 @@ export function decodeManifest(text: string): Manifest {
     iosOnly,
     typesDisabled: (isObject(raw.dev) && raw.dev.types === false) || (isObject(raw.flags) && raw.flags.types === false),
     workspaceMembers: isObject(raw.workspace) ? strings(raw.workspace.members) : [],
-    projectReferences: decodeProjectReferences(raw),
     jars: decodeJars(raw.artifacts),
     androidTargets: decodeAndroidTargets(raw.artifacts),
     ...(declaresAnnotationProcessors(raw) ? { hasAnnotationProcessors: true } : {}),

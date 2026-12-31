@@ -1,0 +1,96 @@
+{
+  "format": "elide.project.sync",
+  "version": 1,
+  "elide": "1.7.0",
+  "name": "notes",
+  "root": "${ROOT}",
+  "inputs": [
+    {
+      "path": "${ROOT}/elide.pkl",
+      "sha256": "7f7ee744bffa02ab623917ab4b4fcc70e1c4b9e25bedacfd26fc12dc9bf9df10"
+    }
+  ],
+  "manifest": {
+    "name": "notes",
+    "android": {
+      "namespace": "com.example.notes",
+      "compileSdk": 36
+    },
+    "artifacts": {
+      "app": {
+        "@type": "elide.android.AndroidApk"
+      }
+    }
+  },
+  "modules": [
+    {
+      "name": "notes.main",
+      "sourceSet": "main",
+      "type": "source",
+      "test": false,
+      "platform": "jvm",
+      "languages": [
+        "kotlin"
+      ],
+      "paths": [
+        "src/main/kotlin/**/*.kt"
+      ],
+      "resources": [],
+      "sourceRoots": [
+        "${ROOT}/src/main/kotlin"
+      ],
+      "resourceRoots": [],
+      "dependsOn": [],
+      "moduleDependencies": [],
+      "classpath": {
+        "compile": [
+          "${ROOT}/.dev/android/libraries/androidx/core/core/1.16.0/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar",
+          "${ROOT}/sdk/platforms/android-36/android.jar",
+          "${ROOT}/.dev/android/app/r-classes"
+        ],
+        "runtime": [
+          "${ROOT}/.dev/android/libraries/androidx/core/core/1.16.0/classes.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar"
+        ]
+      }
+    },
+    {
+      "name": "notes.test",
+      "sourceSet": "test",
+      "type": "test",
+      "test": true,
+      "platform": "jvm",
+      "languages": [
+        "kotlin"
+      ],
+      "paths": [
+        "src/test/kotlin/**/*.kt"
+      ],
+      "resources": [],
+      "sourceRoots": [
+        "${ROOT}/src/test/kotlin"
+      ],
+      "resourceRoots": [],
+      "dependsOn": [
+        "main"
+      ],
+      "moduleDependencies": [
+        {
+          "project": "${ROOT}",
+          "sourceSet": "main",
+          "scope": "test"
+        }
+      ],
+      "classpath": {
+        "compile": [
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/5.13.4/junit-jupiter-api-5.13.4.jar",
+          "${ROOT}/sdk/platforms/android-36/android.jar"
+        ],
+        "runtime": [
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/5.13.4/junit-jupiter-api-5.13.4.jar"
+        ]
+      }
+    }
+  ]
+}

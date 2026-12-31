@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   ANDROID_LIBRARIES_TASK,
@@ -16,21 +16,14 @@ import {
   type AndroidDeviceTargets,
 } from "./android.js";
 import { buildTasksOf, unqualifiedTaskName, type BuildTaskInfo } from "./buildTasks.js";
-import { ElideCli, MANIFEST_NAME, isLockfileCurrent, type ClasspathQuery, type RunOptions } from "./elide.js";
+import { ElideCli, type RunOptions } from "./elide.js";
 import { resolveJdk, type Jdk, type ResolveJdkOptions } from "./jdk.js";
 import { DEFAULT_LIBRARIES_ROOT, libraryFor, type LibraryModel } from "./libraries.js";
-import { effectiveType, sourceSetPlatform, type AndroidArtifactKind, type Manifest, type SourceSet, type SourceSetType } from "./manifest.js";
+import type { AndroidArtifactKind, Manifest, SourceSet, SourceSetType } from "./manifest.js";
 import { outputRoot } from "./outputs.js";
-import { collectContentRoots, isPathUnder, normalizePath, selectsKotlinSources } from "./sourceRoots.js";
-import {
-  ArtifactIndex,
-  artifactProjectRoot,
-  packagedSourceSets,
-  projectName,
-  referencedSourceSets,
-  sourceSetsForArtifactOutput,
-  type ArtifactOutput,
-} from "./workspace.js";
+import { groupContentRoots, isPathUnder, normalizePath } from "./sourceRoots.js";
+import { ProjectModelError, readSyncedProjects, syncModelFile, type SyncedRead, type SyncModel, type SyncModule } from "./syncModel.js";
+import { ArtifactIndex, artifactProjectRoot, packagedSourceSets, projectName } from "./workspace.js";
 
 export type { LibraryModel } from "./libraries.js";
 
@@ -91,6 +84,8 @@ export interface ProjectModel {
   warnings: string[];
   /** Roots of the members this project declares, in declaration order; empty unless it is a workspace root. */
   members: string[];
+  /** Manifests and local Pkl modules the model was resolved from (the runtime's `inputs`), editor-spelled; empty without a model. */
+  inputs: string[];
   /** Root of the workspace this project is a member of; absent for a workspace root or a standalone project. */
   workspaceRoot?: string;
   /** `dev.types = false` or `flags { types = false }`: editor types are not kept current automatically. */
@@ -137,25 +132,23 @@ export interface AndroidTargetModel {
 }
 
 export interface BuildModelOptions {
-  /** The steps the workspace takes as a whole: reading manifests, installing dependencies. */
+  /** The steps the workspace takes as a whole: reading the project model, installing dependencies. */
   onProgress?: (step: string) => void;
   onLine?: (line: string, stderr: boolean) => void;
   onCommand?: RunOptions["onCommand"];
   /**
-   * Called as each project starts resolving. The projects of a workspace resolve concurrently once its dependencies
-   * are installed, so each one's steps and CLI processes report to what this returns rather than to `onProgress` and
+   * Called as each project starts resolving. The projects of a workspace resolve concurrently once their models are
+   * read, so each one's steps and CLI processes report to what this returns rather than to `onProgress` and
    * `onCommand`, which see them only when it is absent.
    */
   onProject?: (name: string) => ProjectProgress;
   signal?: AbortSignal;
-  /** Skip `elide install` even when the lockfile is stale. */
-  skipInstall?: boolean;
   /**
    * Exact classifier set for `elide install` (`sources`, `docs`). Omitted: the CLI default (sources and javadoc);
    * `[]`: classes only.
    */
   installWith?: readonly string[];
-  /** Run `elide install` even when the lockfile is current, e.g. after the requested classifiers changed. */
+  /** Run `elide install` even when the project model is current. */
   forceInstall?: boolean;
   jdk?: ResolveJdkOptions;
   exists?: (p: string) => boolean;
@@ -174,15 +167,19 @@ export interface ProjectProgress {
 
 const EXCLUDED_AT_ROOT = [".dev", "node_modules", ".git"];
 
-/** One project a model is built for: where it is, the CLI focused on it, and its decoded manifest. */
+/**
+ * One project a model is built for: where it is, the CLI focused on it, its decoded manifest, and the project model
+ * Elide wrote for it. A project without one (no JVM work, or an Elide that writes none) imports no modules.
+ */
 interface ProjectSpec {
   name: string;
   root: string;
   cli: ElideCli;
   manifest: Manifest;
+  sync?: SyncModel;
 }
 
-/** What a project needs built before every entry its classpaths name exists. */
+/** What a project needs built before every entry its model's classpaths name exists. */
 interface AndroidPreparation {
   /** `android-libraries`: a classpath names a published Android library that is not unpacked yet. */
   libraries: boolean;
@@ -204,109 +201,192 @@ interface BuildContext {
   libraries: LibraryRegistry;
   artifacts: ArtifactIndex;
   previewTasks?: BuildTaskInfo[];
+  /** A path of the project model (real) as the editor spells it: below the folder it opened, not the real one. */
+  lexical: (p: string) => string;
   /** `elide build` in the directory of `cli`, never while another build of the workspace runs. */
   build: (cli: ElideCli, targets: readonly string[], run: RunOptions) => Promise<void>;
-  /**
-   * Report what `project` needs built, and wait until it is: the needs of every project are built together, once
-   * each has reported. A project that needs nothing is not held up.
-   */
-  prepare: (project: ProjectSpec, need: AndroidPreparation) => Promise<PreparationFailures>;
+}
+
+/** The source sets of a model the editor imports as modules: JVM ones of a known kind. */
+function jvmModules(model: SyncModel): SyncModule[] {
+  return model.modules.filter((m) => m.platform === "jvm" && m.type !== "other");
 }
 
 /**
- * Resolve the models of the Elide project the CLI points at and of the workspace members its manifest declares:
- * the project first, then the members in declaration order. A standalone project is a workspace of one.
- *
- * A workspace resolves and builds as one graph from its root: one `elide install` there covers every member, into
- * the root's repository. Each member's classpath is then resolved by the CLI focused on that member — invoked in its
- * directory — which is the member's own classpath within the workspace. A sibling's JAR on it becomes a dependency
- * on the modules packaged into that JAR, since those are what an editor can compile against and navigate into.
- *
- * Once dependencies are installed, the projects resolve concurrently: a classpath query only reads what the install
- * left behind. What their classpaths need built (unpacking Android libraries, generating `R`) is built by one
- * `elide build` at the root, which runs a task two members share once; builds never overlap, since two of them could
- * run such a task at the same time. The first project that fails cancels the others.
+ * The manifest of a synced project with the source sets its model resolved, so that what reads `sources` (the source
+ * sets an artifact packages) sees conventions applied rather than only what the manifest declares.
  */
-export async function buildProjectModels(cli: ElideCli, manifest: Manifest, opts: BuildModelOptions = {}): Promise<ProjectModel[]> {
+function syncedManifest(model: SyncModel): Manifest {
+  const sources: Record<string, SourceSet> = {};
+  for (const m of model.modules) {
+    if (m.platform !== "jvm") continue;
+    sources[m.sourceSet] = {
+      type: m.type,
+      platform: m.platform,
+      paths: [...m.paths],
+      dependsOn: [...m.dependsOn],
+      resources: Object.fromEntries(m.resources.map((r) => [r, r])),
+    };
+  }
+  return { ...model.manifest, sources };
+}
+
+/** A project of the workspace that has no project model: only its manifest is known. */
+async function manifestOnlySpec(cli: ElideCli, root: string, run: RunOptions): Promise<ProjectSpec> {
+  const projectCli = new ElideCli(cli.dist, root, cli.flags);
+  const manifest = await projectCli.manifest(run);
+  return { name: projectName(manifest, root), root, cli: projectCli, manifest };
+}
+
+/**
+ * The projects the read models describe, root first, with the function spelling model paths the way the editor
+ * does. The models name real paths; the editor keeps the path it opened the folder with, which may run through a
+ * symlink, so each project's real root is rewritten to its editor root.
+ */
+async function syncedSpecs(
+  cli: ElideCli,
+  root: string,
+  read: SyncedRead,
+  elideVersion: string,
+  run: RunOptions,
+): Promise<{ projects: ProjectSpec[]; lexical: (p: string) => string }> {
+  if (read.problem) {
+    if (read.problem.kind !== "missing") throw new ProjectModelError(read.problem, root, elideVersion);
+    // Elide writes no model for a project without JVM work, so a manifest-only workspace is one where nothing is
+    // imported. A project with an Android block or a JAR has JVM work: no model there means an Elide without one.
+    const manifest = await cli.manifest(run);
+    if (manifest.android !== undefined || Object.keys(manifest.jars).length > 0) throw new ProjectModelError(read.problem, root, elideVersion);
+    const members = await Promise.all(manifest.workspaceMembers.map((entry) => manifestOnlySpec(cli, normalizePath(path.resolve(root, entry)), run)));
+    return { projects: [{ name: projectName(manifest, root), root, cli, manifest }, ...members], lexical: normalizePath };
+  }
+  const { synced } = read;
+  const rootReal = normalizePath(synced.root.root);
+  const pairs = [
+    { real: rootReal, lexical: root },
+    ...synced.members.map((member) => {
+      const real = normalizePath(member.root);
+      return { real, lexical: isPathUnder(real, rootReal) ? root + real.slice(rootReal.length) : real };
+    }),
+  ].sort((a, b) => b.real.length - a.real.length);
+  const lexical = (p: string): string => {
+    const normalized = normalizePath(p);
+    const pair = pairs.find(({ real }) => isPathUnder(normalized, real));
+    return pair ? pair.lexical + normalized.slice(pair.real.length) : normalized;
+  };
+  const members = await Promise.all(synced.members.map(async (member): Promise<ProjectSpec> => {
+    const memberRoot = lexical(member.root);
+    if (!member.model) return manifestOnlySpec(cli, memberRoot, run);
+    return {
+      name: member.model.name,
+      root: memberRoot,
+      cli: new ElideCli(cli.dist, memberRoot, cli.flags),
+      manifest: syncedManifest(member.model),
+      sync: member.model,
+    };
+  }));
+  const rootSpec: ProjectSpec = { name: synced.root.name, root, cli, manifest: syncedManifest(synced.root), sync: synced.root };
+  return { projects: [rootSpec, ...members], lexical };
+}
+
+/**
+ * Resolve the models of the Elide project the CLI points at and of the workspace members it declares: the project
+ * first, then the members in declaration order. A standalone project is a workspace of one.
+ *
+ * What a project is made of — source sets, their roots, classpaths, and the modules each compiles against — is the
+ * project model `elide install` writes (`.dev/sync/project.json`), read for the root and every member. A model that
+ * is missing, stale, copied from another checkout or written by another Elide is repaired by one `elide install` at
+ * the root; one that is still unusable afterwards fails the sync with {@link ProjectModelError}.
+ *
+ * What the models' classpaths name but no install produces (unpacked Android libraries, generated `R`) is built by
+ * one `elide build` at the root, after which the models are written again. The projects then resolve concurrently
+ * what only the machine can say: generated annotation-processor sources and the JDK. The first project that fails
+ * cancels the others.
+ */
+export async function buildProjectModels(cli: ElideCli, opts: BuildModelOptions = {}): Promise<ProjectModel[]> {
   const root = normalizePath(path.resolve(cli.projectRoot));
   const failure = new AbortController();
   const signal = opts.signal ? AbortSignal.any([opts.signal, failure.signal]) : failure.signal;
   const run: RunOptions = { onLine: opts.onLine, onCommand: opts.onCommand, signal };
+  const fileExists = opts.exists ?? existsSync;
 
   opts.onProgress?.("Querying Elide version");
   const elideVersion = await cli.version(run);
 
-  // The exported project model has already validated the member list at the root: every entry is a directory below
-  // it holding a manifest, and no two members share a name.
-  if (manifest.workspaceMembers.length > 0) opts.onProgress?.("Reading member manifests");
-  const members = await Promise.all(
-    manifest.workspaceMembers.map(async (entry): Promise<ProjectSpec> => {
-      const memberRoot = normalizePath(path.resolve(root, entry));
-      const memberCli = new ElideCli(cli.dist, memberRoot, cli.flags);
-      const memberManifest = await memberCli.manifest(run);
-      return { name: projectName(memberManifest, memberRoot), root: memberRoot, cli: memberCli, manifest: memberManifest };
-    }),
-  );
-  const projects: ProjectSpec[] = [{ name: projectName(manifest, root), root, cli, manifest }, ...members];
-
-  // JSON exports declarations, not resolved conventions. The IDE export resolves all members in one invocation.
-  // Only JVM source sets become modules: iOS and common ones build through Kotlin/Native, which the editor's model
-  // does not cover.
-  opts.onProgress?.("Resolving source sets");
-  const resolvedSources = await cli.workspaceSources(run);
-  for (const project of projects) {
-    // The CLI canonicalizes its workspace; keep editor paths lexical but match the same physical project.
-    const exported = resolvedSources.get(project.root) ?? resolvedSources.get(normalizePath(realpathSync(project.root)));
-    if (!exported) throw new Error(`Resolved source export does not contain project ${project.root}`);
-    const sources: Record<string, SourceSet> = {};
-    for (const [name, set] of Object.entries(exported)) {
-      const platform = sourceSetPlatform(project.manifest, name);
-      if (platform === "jvm") sources[name] = { ...set, platform };
-    }
-    project.manifest = { ...project.manifest, sources };
-  }
-
-  const manifests = projects.map((p) => path.join(p.root, MANIFEST_NAME));
-  if (!opts.skipInstall && (opts.forceInstall || !(await isLockfileCurrent(root, manifests)))) {
+  opts.onProgress?.("Reading the project model");
+  let read = await readSyncedProjects(root, elideVersion);
+  if (opts.forceInstall || read.problem) {
     opts.onProgress?.("Installing dependencies");
     await cli.install({ ...run, with: opts.installWith });
+    read = await readSyncedProjects(root, elideVersion);
   }
+  const { projects, lexical } = await syncedSpecs(cli, root, read, elideVersion, run);
+
   let previewTasks: BuildTaskInfo[] | undefined;
   if (projects.some((p) => p.manifest.android)) {
-    // A step of its own: with the install skipped, the listing would otherwise count towards reading the manifests.
     opts.onProgress?.("Listing build tasks");
     previewTasks = await cli.buildInspect(run);
   }
 
   let builds: Promise<unknown> = Promise.resolve();
-  const needs = new Map<ProjectSpec, AndroidPreparation>();
-  const prepared = Promise.withResolvers<Map<ProjectSpec, PreparationFailures>>();
-  // Rejected when a project fails before reporting what it needs, which may be after everyone stopped waiting.
-  prepared.promise.catch(() => undefined);
-  signal.addEventListener("abort", () => prepared.reject(signal.reason), { once: true });
   const ctx: BuildContext = {
     opts,
     run,
     elideVersion,
     // Members resolve into the root's repository, so the layout library names are read against is the root's.
     libraries: new LibraryRegistry(
-      normalizePath(path.resolve(root, manifest.dependencies.localRepository ?? DEFAULT_LIBRARIES_ROOT)),
+      normalizePath(path.resolve(root, projects[0]!.manifest.dependencies.localRepository ?? DEFAULT_LIBRARIES_ROOT)),
       opts.exists,
     ),
     artifacts: new ArtifactIndex(projects),
     ...(previewTasks ? { previewTasks } : {}),
+    lexical,
     build: (projectCli, targets, buildRun) => {
       const turn = builds.then(() => projectCli.build(targets, buildRun));
       builds = turn.catch(() => undefined);
       return turn;
     },
-    prepare: (project, need) => {
-      needs.set(project, need);
-      if (needs.size === projects.length) prepareProjects(cli, projects, needs, ctx).then(prepared.resolve, prepared.reject);
-      if (!need.libraries && need.rTasks.length === 0) return Promise.resolve({});
-      return prepared.promise.then((failures) => failures.get(project) ?? {});
-    },
   };
+
+  // A published `.aar` reaches a classpath as the `classes.jar` of the directory `android-libraries` explodes it
+  // into, and the Android framework and `R` reach the compile classpath as provided entries; `R` only once the target
+  // compiling it has run, since the classpath is read from its recorded output. An install resolves none of those
+  // trees, so they are built once for the whole workspace before any project is read, and the models written again.
+  const needs = new Map<ProjectSpec, AndroidPreparation>();
+  for (const project of projects) {
+    if (!project.sync || !project.manifest.android) continue;
+    const modules = jvmModules(project.sync);
+    const libraries = modules
+      .flatMap((m) => [...m.classpath.compile, ...m.classpath.runtime])
+      .some((entry) => explodedAndroidLibrary(entry) !== undefined && !fileExists(entry));
+    const listed = new Set(modules.flatMap((m) => m.classpath.compile).map(androidRClassesArtifact));
+    const rTasks = Object.keys(project.manifest.androidTargets)
+      .filter((artifact) => !listed.has(artifact) || !fileExists(androidRClasses(project.root, artifact)))
+      .map(androidRTask);
+    if (libraries || rTasks.length > 0) needs.set(project, { libraries, rTasks });
+  }
+  let failures = new Map<ProjectSpec, PreparationFailures>();
+  if (needs.size > 0) {
+    const libraries = [...needs.values()].some((need) => need.libraries);
+    const r = [...needs.values()].some((need) => need.rTasks.length > 0);
+    opts.onProgress?.(libraries && r
+      ? "Unpacking Android libraries and generating resource identifiers"
+      : libraries ? "Unpacking Android libraries" : "Generating Android resource identifiers");
+    failures = await prepareProjects(cli, projects, needs, ctx);
+    opts.onProgress?.("Refreshing the project model");
+    await cli.install({ ...run, with: opts.installWith });
+    const refreshed = await readSyncedProjects(root, elideVersion);
+    if (refreshed.problem) throw new ProjectModelError(refreshed.problem, root, elideVersion);
+    const models = new Map([refreshed.synced.root, ...refreshed.synced.members.flatMap((m) => (m.model ? [m.model] : []))]
+      .map((model) => [normalizePath(model.root), model]));
+    for (const project of projects) {
+      if (!project.sync) continue;
+      const model = models.get(normalizePath(project.sync.root));
+      if (!model) throw new ProjectModelError({ kind: "missing", file: syncModelFile(project.root) }, root, elideVersion);
+      project.sync = model;
+      project.manifest = syncedManifest(model);
+    }
+  }
+
   opts.onProgress?.(projects.length === 1 ? "Resolving the project" : `Resolving ${projects.length} projects`);
   const answers = await Promise.all(projects.map(async (project) => {
     const progress = opts.onProject?.(project.name);
@@ -322,18 +402,32 @@ export async function buildProjectModels(cli: ElideCli, manifest: Manifest, opts
     }
   }));
   // In declaration order, whichever project's answers came first: libraries are named as they are first met.
-  const resolved = projects.map((project, i) => assembleProject(project, answers[i]!, ctx));
+  const resolved = projects.map((project, i) => {
+    const warnings = answers[i]!.warnings;
+    const failed = failures.get(project);
+    if (failed?.libraries !== undefined) {
+      warnings.push(
+        `Could not unpack the project's published Android libraries (elide build ${ANDROID_LIBRARIES_TASK}): ${failed.libraries instanceof Error ? failed.libraries.message : String(failed.libraries)}. Their classes resolve once the project is built.`,
+      );
+    }
+    if (failed?.r !== undefined) {
+      warnings.push(
+        `Could not generate the project's Android resource identifiers (elide build ${needs.get(project)!.rTasks.join(" ")}): ${failed.r instanceof Error ? failed.r.message : String(failed.r)}. \`R\` resolves once the project is built.`,
+      );
+    }
+    return assembleProject(project, answers[i]!, ctx);
+  });
 
-  if (members.length > 0) {
-    resolved[0]!.model.members = members.map((p) => p.root);
+  if (projects.length > 1) {
+    resolved[0]!.model.members = projects.slice(1).map((p) => p.root);
     for (const r of resolved.slice(1)) r.model.workspaceRoot = root;
   }
-  wireProjectDependencies(resolved);
+  wireModuleDependencies(resolved);
   return resolved.map((r) => r.model);
 }
 
 /**
- * Build what the projects of a workspace reported they need, as one `elide build` at the root when the root's task
+ * Build what the projects of a workspace need before their classpaths exist, as one `elide build` at the root when the root's task
  * listing names every target. A target that fails fails that build, so it is built again one project and one step at
  * a time: the rest still build, and each failure is the project's own.
  */
@@ -345,8 +439,8 @@ async function prepareProjects(
 ): Promise<Map<ProjectSpec, PreparationFailures>> {
   const failures = new Map<ProjectSpec, PreparationFailures>();
   const wanted = projects
-    .map((project): [ProjectSpec, AndroidPreparation] => [project, needs.get(project)!])
-    .filter(([, need]) => need.libraries || need.rTasks.length > 0);
+    .filter((project) => needs.has(project))
+    .map((project): [ProjectSpec, AndroidPreparation] => [project, needs.get(project)!]);
   if (wanted.length === 0) return failures;
   const aborted = (e: unknown) => {
     if (ctx.run.signal?.aborted) throw e;
@@ -374,147 +468,37 @@ async function prepareProjects(
   return failures;
 }
 
-/** A project's model, with what the dependency wiring across a workspace needs to know about it. */
+/** A project's model, with the model entry behind each of its modules. */
 interface ResolvedProject {
   spec: ProjectSpec;
   model: ProjectModel;
-  /** Sibling artifacts each source set's classpath resolved, keyed by source set. */
-  artifacts: Map<string, ArtifactOutput[]>;
-  runtimeArtifacts: Map<string, ArtifactOutput[]>;
+  modules: { sync: SyncModule; module: ModuleModel }[];
 }
 
-/** What the CLI and the machine said about one project, keyed by source set where it is per set. */
+/** What only the machine can say about one project: the JDK it builds with. */
 interface ProjectAnswers {
-  sets: { setName: string; set: SourceSet; kind: Exclude<SourceSetType, "other"> }[];
-  classpaths: Map<string, string[]>;
-  runtimeClasspaths: Map<string, string[]>;
-  provided: Map<string, string[]>;
   jdk: Jdk | undefined;
-  /** Whether some source set holds a Kotlin source, which makes Elide compile the project with kotlinc too. */
-  compilesKotlin: boolean;
   warnings: string[];
 }
 
-/** Everything about `project` that takes a process or the file system: its classpaths, the builds they need, its JDK. */
+/**
+ * What about `project` takes a process: generating annotation-processor sources, and finding its JDK. A project
+ * importing no module needs neither.
+ */
 async function queryProject(project: ProjectSpec, ctx: BuildContext, progress?: ProjectProgress): Promise<ProjectAnswers> {
-  const { root, cli, manifest, name } = project;
+  const { cli, manifest, name } = project;
   const { opts } = ctx;
   const run: RunOptions = progress?.onCommand ? { ...ctx.run, onCommand: progress.onCommand } : ctx.run;
   const step = progress ? progress.onProgress : opts.onProgress;
   const warnings: string[] = [];
-
-  const sets = Object.entries(manifest.sources)
-    .filter(([setName]) => sourceSetPlatform(manifest, setName) === "jvm")
-    .map(([setName, set]) => ({ setName, set, kind: effectiveType(setName, set) }))
-    .filter((s): s is typeof s & { kind: Exclude<SourceSetType, "other"> } => s.kind !== "other");
-
-  // The Android framework and the generated `R` classes reach a compile only as *provided* entries: the device
-  // carries the framework and the APK's own dex carries `R`, so neither is on the compile or runtime classpath the
-  // model is otherwise built from. Without them an editor resolves no `android.*` import and no resource
-  // identifier, which is most of an Android source file.
-  //
-  // `R` is listed only once the target that compiles it has run, since the classpath is read from its recorded
-  // output. Running it is cheap (it links resources that a build links anyway) and is the difference between a
-  // freshly opened project resolving `R` and reporting it as unknown.
-  const fileExists = opts.exists ?? existsSync;
-  const rTasks = manifest.android
-    ? Object.keys(manifest.androidTargets).filter((artifact) => !fileExists(androidRClasses(root, artifact))).map(androidRTask)
-    : [];
-  const providedQueries = manifest.android ? sets.map(({ setName }): ClasspathQuery => `${setName}:provided`) : [];
-
-  step?.(`Resolving classpaths: ${name}`);
-  const queries = sets.flatMap(({ setName, kind }): ClasspathQuery[] =>
-    ctx.previewTasks && kind !== "test" ? [`${setName}:compile`, `${setName}:runtime`] : [`${setName}:compile`]);
-  // Each `elide classpath` resolves the project anew, so with `R` already in place the platform is asked in the
-  // same call. One query that fails fails the batch: the platform is then asked alone, after the rest.
-  const early = rTasks.length === 0 ? providedQueries : [];
-  let answers: Map<ClasspathQuery, string[]>;
-  let providedFailed = false;
-  try {
-    answers = await cli.classpaths([...queries, ...early], run);
-  } catch (e) {
-    if (early.length === 0 || run.signal?.aborted) throw e;
-    answers = await cli.classpaths(queries, run);
-    providedFailed = true;
-  }
-  const classpaths = new Map<string, string[]>();
-  const runtimeClasspaths = new Map<string, string[]>();
-  const read = () => {
-    for (const { setName } of sets) {
-      classpaths.set(setName, answers.get(`${setName}:compile`)!);
-      const runtime = answers.get(`${setName}:runtime`);
-      if (runtime) runtimeClasspaths.set(setName, runtime);
-    }
-  };
-  read();
-  // `R` on disk is not `R` recorded: a build stopped after compiling it, or build state lost since, leaves the classes
-  // in place while the platform query lists none of them. An artifact whose `R` no source set was given is generated
-  // again (a cached no-op when the classes are current), and the platform asked anew once it has been.
-  const reused = early.length > 0 && !providedFailed;
-  const listed = new Set(reused ? providedQueries.flatMap((query) => answers.get(query) ?? []).map(androidRClassesArtifact) : []);
-  const unrecorded = reused ? Object.keys(manifest.androidTargets).filter((artifact) => !listed.has(artifact)) : [];
-  rTasks.push(...unrecorded.map(androidRTask));
-  // A published `.aar` reaches a classpath as the `classes.jar` of the directory `android-libraries` explodes it into,
-  // and `elide classpath` resolves dependencies without running that target. Listing those paths before the first
-  // build would hand the language server jars that are not there, so the target is run — once, and only when an entry
-  // actually names a directory that is missing.
-  const need: AndroidPreparation = {
-    libraries: [...classpaths.values(), ...runtimeClasspaths.values()].flat().some((entry) => explodedAndroidLibrary(entry) && !fileExists(entry)),
-    rTasks,
-  };
-  if (need.libraries || need.rTasks.length > 0) {
-    step?.(need.libraries && need.rTasks.length > 0
-      ? `Unpacking Android libraries and generating resource identifiers: ${name}`
-      : need.libraries ? `Unpacking Android libraries: ${name}` : `Generating Android resource identifiers: ${name}`);
-  }
-  const failed = await ctx.prepare(project, need);
-  // Before `android-libraries` has a tree, `elide classpath` names the exploded archives under `.dev/android`;
-  // once it has run they live in its tree, so the answers read before it are stale.
-  if (need.libraries && failed.libraries === undefined) {
-    for (const [query, entries] of await cli.classpaths(queries, run)) answers.set(query, entries);
-    read();
-  }
-  if (failed.libraries !== undefined) {
-    warnings.push(
-      `Could not unpack the project's published Android libraries (elide build ${ANDROID_LIBRARIES_TASK}): ${failed.libraries instanceof Error ? failed.libraries.message : String(failed.libraries)}. Their classes resolve once the project is built.`,
-    );
-  }
-
-  const provided = new Map<string, string[]>();
-  if (manifest.android) {
-    if (failed.r !== undefined) {
-      warnings.push(
-        `Could not generate the project's Android resource identifiers (elide build ${rTasks.join(" ")}): ${failed.r instanceof Error ? failed.r.message : String(failed.r)}. \`R\` resolves once the project is built.`,
-      );
-    }
-    let batched: Map<ClasspathQuery, string[]> | undefined = reused && unrecorded.length === 0 ? answers : undefined;
-    if (!batched && !providedFailed) {
-      step?.(`Resolving Android platform: ${name}`);
-      batched = await cli.classpaths(providedQueries, run).catch((e: unknown) => {
-        if (run.signal?.aborted) throw e;
-        return undefined;
-      });
-    }
-    // Asked again one set at a time, the sets that resolve still do.
-    for (const { setName } of sets) {
-      try {
-        provided.set(setName, batched?.get(`${setName}:provided`) ?? await cli.classpath(setName, "provided", run));
-      } catch (e) {
-        if (run.signal?.aborted) throw e;
-        // An unresolvable platform is a reason to resolve less, never to fail the sync: the rest of the model —
-        // sources, siblings, Maven libraries — is what it was before the Android pipeline had anything to say.
-        warnings.push(
-          `Could not resolve the Android platform classpath of ${setName} (elide classpath ${setName}:provided): ${e instanceof Error ? e.message : String(e)}. \`android.*\` imports and \`R\` will not resolve.`,
-        );
-      }
-    }
-  }
+  const sets = project.sync ? jvmModules(project.sync).map((m) => m.sourceSet) : [];
+  if (sets.length === 0) return { jdk: undefined, warnings };
 
   if (manifest.hasAnnotationProcessors || manifest.android?.hilt) {
     step?.(`Generating annotation processor sources: ${name}`);
     try {
       // Empty source sets have no compile task; requesting one prevents every target in the build from running.
-      const wanted = new Set(sets.map(({ setName }) => `compile-java-${setName}`));
+      const wanted = new Set(sets.map((setName) => `compile-java-${setName}`));
       const targets = buildTasksOf(await cli.buildInspect(run), name)
         .filter((task) => wanted.has(unqualifiedTaskName(task)))
         .map((task) => task.name);
@@ -532,20 +516,18 @@ async function queryProject(project: ProjectSpec, ctx: BuildContext, progress?: 
     return undefined;
   });
   const jdk = await resolveJdk(manifest, cli.dist, { ...opts.jdk, ...(toolchain?.runnable ? { toolchain: toolchain.home } : {}) });
-  let compilesKotlin = false;
-  for (const { set } of sets) {
-    compilesKotlin = await selectsKotlinSources(cli.projectRoot, set.paths);
-    if (compilesKotlin) break;
-  }
-  return { sets, classpaths, runtimeClasspaths, provided, jdk, compilesKotlin, warnings };
+  return { jdk, warnings };
 }
 
-/** The model of `project` from what {@link queryProject} found; libraries are named in the registry as they are met. */
+/** The model of `project` from its project model; libraries are named in the registry as they are met. */
 function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: BuildContext): ResolvedProject {
-  const { root, cli, manifest, name } = project;
+  const { root, manifest, name, sync } = project;
   const { opts } = ctx;
-  const { sets, classpaths, runtimeClasspaths, provided, jdk, compilesKotlin, warnings } = answers;
+  const { jdk, warnings } = answers;
   const fileExists = opts.exists ?? existsSync;
+  if (!sync) {
+    warnings.push(`Elide wrote no project model for this project: it has no JVM sources or dependencies to resolve, or Elide ${ctx.elideVersion} predates the project model. No modules are imported.`);
+  }
 
   // `res/` and `assets/` are the artifact's, not a source set's: the manifest declares them per Android artifact,
   // so each one contributes its directories to the source sets it packages, as resource roots of those modules.
@@ -558,58 +540,36 @@ function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: Bui
     }
   }
 
-  const modules: ModuleModel[] = [];
-  const compileLibs = new Map<string, string[]>();
-  const artifacts = new Map<string, ArtifactOutput[]>();
-  const runtimeArtifacts = new Map<string, ArtifactOutput[]>();
+  const syncModules = sync ? jvmModules(sync) : [];
+  const modules: { sync: SyncModule; module: ModuleModel }[] = [];
   const used = new Set<string>();
-  for (const { setName, set, kind } of sets) {
-    const entries = classpaths.get(setName) ?? [];
-    const outputs: ArtifactOutput[] = [];
+  for (const m of syncModules) {
+    const kind = m.type as Exclude<SourceSetType, "other">;
     const names: string[] = [];
-    for (const entry of entries) {
-      const output = ctx.artifacts.resolve(entry);
-      if (output) {
-        const same = (o: ArtifactOutput) => o.project === output.project && o.name === output.name && o.staged === output.staged;
-        if (!outputs.some(same)) outputs.push(output);
-        continue;
+    for (const entry of m.classpath.compile) {
+      // `R` sits under the artifact's stage directory, which would otherwise read as a build output.
+      if (androidRClassesArtifact(entry) === undefined) {
+        // A workspace build output stands for the sibling modules the model names as module dependencies.
+        if (ctx.artifacts.resolve(entry)) continue;
+        // An entry below some project's `.dev/artifacts` is a build output, not a library: one of a project this
+        // model does not cover, which happens when a member of a workspace is resolved without its root. The jar
+        // may not even exist, and the sources behind it are what an editor would need.
+        const foreign = artifactProjectRoot(entry);
+        if (foreign !== undefined) {
+          const warning = `Classpath names an artifact built by ${foreign}, which is not part of this project's workspace; its sources cannot be resolved.`;
+          if (!warnings.includes(warning)) warnings.push(warning);
+          continue;
+        }
       }
-      // An entry below some project's `.dev/artifacts` is a build output, not a library: one of a project this
-      // model does not cover, which happens when a member of a workspace is resolved without its root. The jar
-      // may not even exist, and the sources behind it are what an editor would need.
-      const foreign = artifactProjectRoot(path.resolve(cli.projectRoot, entry));
-      if (foreign !== undefined) {
-        const warning = `Classpath names an artifact built by ${foreign}, which is not part of this project's workspace; its sources cannot be resolved.`;
-        if (!warnings.includes(warning)) warnings.push(warning);
-        continue;
-      }
-      const libName = ctx.libraries.nameFor(path.resolve(cli.projectRoot, entry));
+      const libName = ctx.libraries.nameFor(entry);
       if (!names.includes(libName)) names.push(libName);
       used.add(libName);
     }
-    // A provided entry is a library and nothing else: the framework and `R` are built by no project of the
-    // workspace, so neither can name an artifact the sibling wiring would resolve.
-    for (const entry of provided.get(setName) ?? []) {
-      const libName = ctx.libraries.nameFor(path.resolve(cli.projectRoot, entry));
-      if (!names.includes(libName)) names.push(libName);
-      used.add(libName);
-    }
-    compileLibs.set(setName, names);
-    artifacts.set(setName, outputs);
-    const runtimeEntries: string[] = [];
-    const runtimeOutputs: ArtifactOutput[] = [];
-    for (const entry of runtimeClasspaths.get(setName) ?? []) {
-      const absolute = path.resolve(root, entry);
-      const output = ctx.artifacts.resolve(absolute);
-      if (output) runtimeOutputs.push(output);
-      else runtimeEntries.push(absolute);
-    }
-    runtimeArtifacts.set(setName, runtimeOutputs);
 
     const sourceKind: SourceRootKind = kind === "test" ? "test" : "source";
     const resourceKind: SourceRootKind = kind === "test" ? "test-resource" : "resource";
     const contentRoots: ContentRootModel[] = [];
-    for (const [crPath, folders] of collectContentRoots(cli.projectRoot, set.paths)) {
+    for (const [crPath, folders] of groupContentRoots(root, m.sourceRoots.map(ctx.lexical))) {
       contentRoots.push({
         path: crPath,
         sourceRoots: folders.map((f) => ({ path: f, kind: sourceKind })),
@@ -619,15 +579,15 @@ function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: Bui
     // Processor outputs are source roots, but kapt stubs are not: importing stubs duplicates user declarations. javac
     // writes the first under `compile-java-<set>`'s tree, kapt the second under `compile-kotlin-<set>`'s.
     for (const [generator, compiler] of [["java", "java"], ["kapt", "kotlin"]] as const) {
-      const generated = normalizePath(path.join(outputRoot(root, `compile-${compiler}-${setName}`), "jvm", "generated-sources", setName, generator));
+      const generated = normalizePath(path.join(outputRoot(root, `compile-${compiler}-${m.sourceSet}`), "jvm", "generated-sources", m.sourceSet, generator));
       if (fileExists(generated)) contentRoots.push({
         path: generated,
         sourceRoots: [{ path: generated, kind: sourceKind }],
         excludedPatterns: [],
       });
     }
-    const resourcePaths = [...Object.values(set.resources), ...(androidContent.get(setName) ?? [])];
-    for (const [resRoot, folders] of collectContentRoots(cli.projectRoot, resourcePaths)) {
+    const resourceFolders = [...m.resourceRoots.map(ctx.lexical), ...(androidContent.get(m.sourceSet) ?? [])];
+    for (const [resRoot, folders] of groupContentRoots(root, resourceFolders)) {
       // resources may live outside every source content root, in which case they get one of their own
       let owner: ContentRootModel | undefined;
       for (const cr of contentRoots) {
@@ -641,51 +601,32 @@ function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: Bui
     }
 
     modules.push({
-      name: `${name}.${setName}`,
-      sourceSet: setName,
-      sourcePaths: [...set.paths],
-      kind,
-      contentRoots,
-      libraries: names.map((n) => ({ name: n, scope: kind === "test" ? "test" : "compile" })),
-      moduleDeps: [],
-      ...(ctx.previewTasks ? {
-        compilationTargets: buildTasksOf(ctx.previewTasks, name)
-          .filter((task) => ["java", "kotlin"].some((language) => unqualifiedTaskName(task) === `compile-${language}-${setName}`))
-          .map((task) => task.name),
-        runtimeClassPath: runtimeEntries,
-        runtimeModuleDeps: [],
-      } : {}),
+      sync: m,
+      module: {
+        name: m.name,
+        sourceSet: m.sourceSet,
+        sourcePaths: [...m.paths],
+        kind,
+        contentRoots,
+        libraries: names.map((n) => ({ name: n, scope: kind === "test" ? "test" : "compile" })),
+        moduleDeps: [],
+        ...(ctx.previewTasks ? {
+          compilationTargets: buildTasksOf(ctx.previewTasks, name)
+            .filter((task) => ["java", "kotlin"].some((language) => unqualifiedTaskName(task) === `compile-${language}-${m.sourceSet}`))
+            .map((task) => task.name),
+          // Preview builds run production code: a test set's runtime classpath is never asked for.
+          runtimeClassPath: kind === "test" ? [] : m.classpath.runtime.filter((entry) => !ctx.artifacts.resolve(entry)),
+          runtimeModuleDeps: [],
+        } : {}),
+      },
     });
   }
 
-  splitSharedContentRoots(modules);
-
-  const byName = new Map(modules.map((m) => [m.sourceSet, m]));
-  const sourceModules = modules.filter((m) => m.kind === "source");
-  for (const m of modules) {
-    const deps = new Set<string>();
-    if (m.kind === "test") {
-      // `elide classpath test:compile` yields only test-scoped jars: test modules see main modules and their libraries
-      for (const main of sourceModules) {
-        deps.add(main.name);
-        for (const libName of compileLibs.get(main.sourceSet) ?? []) {
-          if (!m.libraries.some((l) => l.name === libName)) m.libraries.push({ name: libName, scope: "compile" });
-        }
-      }
-    }
-    for (const depSet of manifest.sources[m.sourceSet]?.dependsOn ?? []) {
-      const target = byName.get(depSet);
-      if (target && target !== m) deps.add(target.name);
-    }
-    m.moduleDeps = [...deps].map((module) => ({ project: root, module, scope: "compile", exported: false }));
-    if (m.runtimeModuleDeps) {
-      m.runtimeModuleDeps = m.moduleDeps.filter((dep) => modules.find((candidate) => candidate.name === dep.module)?.kind !== "test");
-    }
-  }
+  splitSharedContentRoots(modules.map((m) => m.module));
 
   const libraries = ctx.libraries.models(used);
   // Only a project compiling Kotlin needs the Kotlin standard library; a Java one never has it.
-  if (compilesKotlin && !libraries.some((l) => /kotlin-stdlib/.test(l.classes))) {
+  if (syncModules.some((m) => m.languages.includes("kotlin")) && !libraries.some((l) => /kotlin-stdlib/.test(l.classes))) {
     warnings.push("Compile classpath contains no kotlin-stdlib jar; Kotlin symbol resolution may be incomplete.");
   }
 
@@ -705,8 +646,7 @@ function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: Bui
   if (entrypoints.length === 0 && manifest.jvm?.main) entrypoints.push({ kind: "jvmMain", value: manifest.jvm.main });
   for (const script of Object.keys(manifest.scripts)) entrypoints.push({ kind: "script", value: script });
 
-  if (!jdk) warnings.push("No JDK found for symbol resolution; set `elide.jdk.home` or `JAVA_HOME`.");
-
+  if (!jdk && modules.length > 0) warnings.push("No JDK found for symbol resolution; set `elide.jdk.home` or `JAVA_HOME`.");
   let android: AndroidProjectModel | undefined;
   if (manifest.android) {
     const settings = manifest.android;
@@ -748,16 +688,16 @@ function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: Bui
       elideVersion: ctx.elideVersion,
       jdk,
       kotlin,
-      modules,
+      modules: modules.map((m) => m.module),
       libraries,
       entrypoints,
       warnings,
       members: [],
+      inputs: (sync?.inputs ?? []).map((input) => ctx.lexical(input.path)),
       ...(manifest.typesDisabled ? { typesDisabled: true } : {}),
       ...(android ? { android } : {}),
     },
-    artifacts,
-    runtimeArtifacts,
+    modules,
   };
 }
 
@@ -774,80 +714,62 @@ function apkDeviceTargets(tasks: readonly BuildTaskInfo[], artifact: string, ins
 }
 
 /**
- * Wire every artifact one project of a workspace consumes from another as dependencies on the modules packaged into
- * it, exported so that a module depending on the consumer sees them too, the way the consumer's JAR carries them.
+ * Relate the modules of a workspace as the project models do, once every project is assembled.
  *
- * What each source set resolved is the complete account of it: an artifact reached *through* a sibling sits on the
- * consumer's classpath without the consumer declaring it anywhere, exactly as Elide compiles it. The declarations are
- * walked as well, because a reference in a bucket whose classpath is never asked for (a processor, a runtime-only
- * dependency) still relates the two projects.
+ * A model names the modules each module compiles against directly: its own `dependsOn` and the production sets of
+ * the siblings it declares. A sibling's module is exported, as the sibling's JAR carries what it compiles against,
+ * so a module also sees every module reachable from its dependencies through exported edges, at the scope of the
+ * edge it reached them through. A test module also gets the libraries of the own modules it tests, which its
+ * classpath leaves out.
  */
-function wireProjectDependencies(projects: readonly ResolvedProject[]): void {
-  const byName = new Map(projects.map((p) => [p.spec.name, p]));
-  /** `narrow`: the dependency is only on the compile path, also when a resolved classpath already wired it. */
-  const wire = (consumer: ModuleModel, target: ResolvedProject, sourceSets: readonly string[], scope: DependencyScope, narrow = false) => {
-    for (const module of target.model.modules) {
-      if (module === consumer || !sourceSets.includes(module.sourceSet)) continue;
-      const existing = consumer.moduleDeps.find((d) => d.project === target.model.root && d.module === module.name);
-      if (existing) {
-        if (narrow && existing.scope === "compile") existing.scope = "provided";
-        continue;
-      }
-      consumer.moduleDeps.push({ project: target.model.root, module: module.name, scope, exported: true });
-    }
-  };
+function wireModuleDependencies(projects: readonly ResolvedProject[]): void {
+  const byRoot = new Map(projects.flatMap((p) => (p.spec.sync ? [[normalizePath(p.spec.sync.root), p] as const] : [])));
+  const key = (project: string, module: string) => `${project}\0${module}`;
+  const modules = new Map(projects.flatMap((p) => p.modules.map(({ module }) => [key(p.model.root, module.name), module] as const)));
 
   for (const project of projects) {
-    for (const consumer of project.model.modules) {
-      if (!consumer.runtimeModuleDeps) continue;
-      for (const output of project.runtimeArtifacts.get(consumer.sourceSet) ?? []) {
-        const target = byName.get(output.project);
-        if (!target) continue;
-        const sourceSets = sourceSetsForArtifactOutput(target.spec.manifest, output);
-        for (const module of target.model.modules) {
-          if (module === consumer || module.kind === "test" || !sourceSets.includes(module.sourceSet)) continue;
-          if (consumer.runtimeModuleDeps.some((dep) => dep.project === target.model.root && dep.module === module.name)) continue;
-          consumer.runtimeModuleDeps.push({ project: target.model.root, module: module.name, scope: "compile", exported: true });
+    for (const { sync, module } of project.modules) {
+      for (const dependency of sync.moduleDependencies) {
+        const target = byRoot.get(normalizePath(dependency.project));
+        if (!target) {
+          const warning = `Project model names a module of ${dependency.project}, which is not part of this workspace.`;
+          if (!project.model.warnings.includes(warning)) project.model.warnings.push(warning);
+          continue;
+        }
+        // A set the editor does not import (another platform, or of no known kind) has no module to depend on.
+        const targetModule = target.modules.find((m) => m.sync.sourceSet === dependency.sourceSet)?.module;
+        if (!targetModule || targetModule === module) continue;
+        if (module.moduleDeps.some((d) => d.project === target.model.root && d.module === targetModule.name)) continue;
+        module.moduleDeps.push({ project: target.model.root, module: targetModule.name, scope: dependency.scope, exported: target !== project });
+        if (module.kind === "test" && target === project && targetModule.kind !== "test") {
+          for (const library of targetModule.libraries) {
+            if (!module.libraries.some((l) => l.name === library.name)) module.libraries.push({ name: library.name, scope: "compile" });
+          }
         }
       }
     }
   }
 
-  for (const project of projects) {
-    for (const consumer of project.model.modules) {
-      const scope: DependencyScope = consumer.kind === "test" ? "test" : "compile";
-      for (const output of project.artifacts.get(consumer.sourceSet) ?? []) {
-        // a project's own artifacts stand for its own source sets, which are already related by type
-        if (output.project === project.spec.name) continue;
-        const target = byName.get(output.project);
-        if (target) wire(consumer, target, sourceSetsForArtifactOutput(target.spec.manifest, output), scope);
+  const direct = new Map([...modules].map(([k, module]) => [k, [...module.moduleDeps]]));
+  for (const [self, module] of modules) {
+    for (const edge of direct.get(self) ?? []) {
+      const visited = new Set([key(edge.project, edge.module)]);
+      const pending = [edge];
+      for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+        for (const next of direct.get(key(current.project, current.module)) ?? []) {
+          const nextKey = key(next.project, next.module);
+          if (!next.exported || visited.has(nextKey)) continue;
+          visited.add(nextKey);
+          pending.push(next);
+          if (nextKey === self || module.moduleDeps.some((d) => key(d.project, d.module) === nextKey)) continue;
+          module.moduleDeps.push({ project: next.project, module: next.module, scope: edge.scope, exported: true });
+        }
       }
     }
   }
 
-  for (const project of projects) {
-    const references = project.spec.manifest.projectReferences;
-    for (const reference of references) {
-      const target = byName.get(reference.project);
-      if (!target) {
-        // the CLI rejects an unresolvable reference when a build is configured; the model simply carries none
-        const warning = `References unknown workspace project '${reference.project}'.`;
-        if (!project.model.warnings.includes(warning)) project.model.warnings.push(warning);
-        continue;
-      }
-      const sourceSets = referencedSourceSets(target.spec.manifest, reference.artifact);
-      const scope: DependencyScope = reference.test ? "test" : reference.provided ? "provided" : "compile";
-      for (const consumer of project.model.modules) {
-        const applies = reference.sourceSet !== undefined
-          ? consumer.sourceSet === reference.sourceSet
-          : reference.test ? consumer.kind === "test" : consumer.kind === "source" || consumer.kind === "example";
-        if (!applies) continue;
-        // A compile-only reference stays one unless the same set also declares it for its runtime.
-        const narrow = reference.provided && !references.some((other) => other !== reference && other.project === reference.project &&
-          other.artifact === reference.artifact && !other.provided && !other.test && other.sourceSet === reference.sourceSet);
-        wire(consumer, target, sourceSets, scope, narrow);
-      }
-    }
+  for (const module of modules.values()) {
+    if (module.runtimeModuleDeps) module.runtimeModuleDeps = module.moduleDeps.filter((d) => modules.get(key(d.project, d.module))?.kind !== "test");
   }
 }
 
