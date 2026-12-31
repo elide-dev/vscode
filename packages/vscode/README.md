@@ -49,7 +49,7 @@ test, and debug commands are available from the editor.
   shows run-local JSON coverage without requiring JaCoCo XML on compatible CLIs, with LCOV/JaCoCo XML fallback for
   older CLIs. Coverage minimum failures error the project run while preserving individual passing test results.
 - **Elide sidebar.** An activity-bar view with each project's entrypoints, tasks, build targets (`elide build
-  --inspect`), source sets and dependencies; run, debug, build and sync straight from the tree. A workspace's
+  --list-tasks`), source sets and dependencies; run, debug, build and sync straight from the tree. A workspace's
   **Tasks → Build targets** groups targets by project in the CLI's order; standalone projects list them directly.
   Targets without descriptions stay alongside the others. **Pin to Top** (a
   task's, build target's or Android artifact's context menu) keeps a target in a **Pinned** section above the
@@ -393,7 +393,7 @@ application's own arguments and `elideArgs` for positional arguments of the Elid
 The extension runs `elide run --debugger`, waits for the JDWP listener, and attaches the configured debug adapter;
 ending the session stops the Elide process. The JDWP agent binds port 5005 by default, so one debug session at a
 time. `"command": "test"` debugs `elide test` instead, and `"command": "build"` debugs the build targets listed in
-`targets` (`run`, `jvm-test`, … — `elide build --inspect` lists them); the Elide sidebar offers a Debug action on
+`targets` (`run`, `jvm-test`, … — `elide build --list-tasks` lists them); the Elide sidebar offers a Debug action on
 every build target that supports it.
 
 The session VS Code shows is that attach, so a configuration's `postDebugTask` runs when it ends. `preLaunchTask`
@@ -461,7 +461,7 @@ Every other Android step — `android-resources-*`, `android-link-*`, `android-d
 `android-sign-*`, `android-bundle-*` — is listed under **Build targets** like any other target of the project. A
 target there that installs onto a device (it takes `--device`: `android-run-*`, `android-debug-*`, `android-test-*`)
 runs on the deployment target's device, resolved as **Run** resolves it, rather than on whichever device Elide would
-pick. Targets without descriptions appear in the same order as `elide build --inspect`, alongside the other targets.
+pick. Targets without descriptions appear in the same order as `elide build --list-tasks`, alongside the other targets.
 
 A published `.aar` dependency appears under **Dependencies** named by its coordinate, with the sources of the
 archive attached: Elide unpacks each one into `.dev/android/libraries/<group>/<artifact>/<version>/` and compiles

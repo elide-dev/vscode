@@ -1380,7 +1380,7 @@
                 "items": {
                   "type": "string"
                 },
-                "markdownDescription": "Build targets to debug, for `command: \"build\"`: `run`, `jvm-test`, … — `elide build --inspect` lists them."
+                "markdownDescription": "Build targets to debug, for `command: \"build\"`: `run`, `jvm-test`, … — `elide build --list-tasks` lists them."
               },
               "args": {
                 "type": "array",

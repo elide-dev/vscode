@@ -275,7 +275,7 @@ task, and `--debugger` is always added — set `debugger` in `options` to choose
 | --- | --- | --- |
 | `run` (default) | `elide run --debugger` | `entrypoint`: file, manifest script, or empty for `entrypoint`/`jvm.main` |
 | `test` | `elide test --debugger` | the whole test run; narrow it with `"options": { "test-name-pattern": "MyTest" }` |
-| `build` | `elide build <targets> --debugger` | `targets`: build targets (`run`, `jvm-test`, … — `elide build --inspect` lists them) |
+| `build` | `elide build <targets> --debugger` | `targets`: build targets (`run`, `jvm-test`, … — `elide build --list-tasks` lists them) |
 
 On `build`, `--debugger` is an option of the target task rather than of the build itself, so the configuration must
 name at least one target; one with an empty `targets` assembles nothing and is rejected before any process starts,

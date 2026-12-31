@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { buildTasksOf, parseBuildInspect, unqualifiedTaskName } from "../src/index.js";
+import { buildTasksOf, parseTaskList, unqualifiedTaskName } from "../src/index.js";
 
-/** Verbatim `elide build --inspect` output of `samples/ktjvm`, abridged to three tasks. */
+/** Verbatim `elide build --inspect` output of `samples/ktjvm`, abridged to three tasks; `--list-tasks` prints it too. */
 const INSPECT = `Elide 1.5.3
 
 3 tasks available:
@@ -20,9 +20,9 @@ Global options:
   --no-cache   Disable the build cache for this run
 `;
 
-describe("parseBuildInspect", () => {
+describe("parseTaskList", () => {
   test("reads the task table, its descriptions and its option rows", () => {
-    expect(parseBuildInspect(INSPECT)).toEqual([
+    expect(parseTaskList(INSPECT)).toEqual([
       { name: "compile-kotlin-main", description: "Compile main Kotlin source files to bytecode", options: [] },
       {
         name: "jvm-test",
@@ -50,7 +50,7 @@ describe("parseBuildInspect", () => {
 `;
 
   test("an option is named as the CLI takes it, without the value form or negation the listing shows", () => {
-    const [debug, maven] = parseBuildInspect(DECORATED);
+    const [debug, maven] = parseTaskList(DECORATED);
     expect(debug!.options).toEqual([
       { option: "--debug", description: "Local port forwarded to the application debugger; any free port when absent" },
       { option: "--device", description: "Serial number of the device to install on" },
@@ -61,16 +61,16 @@ describe("parseBuildInspect", () => {
   });
 
   test("the table ends at the global options, which are not tasks", () => {
-    expect(parseBuildInspect(INSPECT).map((t) => t.name)).not.toContain("--no-cache");
+    expect(parseTaskList(INSPECT).map((t) => t.name)).not.toContain("--no-cache");
   });
 
   test("output without a task header yields no tasks", () => {
-    expect(parseBuildInspect("error: no project found\n")).toEqual([]);
-    expect(parseBuildInspect("")).toEqual([]);
+    expect(parseTaskList("error: no project found\n")).toEqual([]);
+    expect(parseTaskList("")).toEqual([]);
   });
 
   test("a singular header is a header too", () => {
-    expect(parseBuildInspect("1 task available:\n  run   Run the main JVM application\n")).toEqual([
+    expect(parseTaskList("1 task available:\n  run   Run the main JVM application\n")).toEqual([
       { name: "run", description: "Run the main JVM application", options: [] },
     ]);
   });
@@ -120,9 +120,9 @@ Global options:
   --no-cache   Disable the build cache for this run
 `;
 
-describe("parseBuildInspect in a workspace", () => {
+describe("parseTaskList in a workspace", () => {
   test("group headers scope the rows below them and are not tasks themselves", () => {
-    const tasks = parseBuildInspect(INSPECT_WORKSPACE);
+    const tasks = parseTaskList(INSPECT_WORKSPACE);
     expect(tasks.map((t) => [t.project, t.name])).toEqual([
       ["logstat", "logstat:compile-java-main"],
       ["logstat", "logstat:run"],
@@ -135,20 +135,20 @@ describe("parseBuildInspect in a workspace", () => {
   });
 
   test("each project's tasks, under the names the project knows them by", () => {
-    const tasks = parseBuildInspect(INSPECT_WORKSPACE);
+    const tasks = parseTaskList(INSPECT_WORKSPACE);
     expect(buildTasksOf(tasks, "model").map(unqualifiedTaskName)).toEqual(["compile-kotlin-main", "model"]);
     expect(buildTasksOf(tasks, "logstat").map(unqualifiedTaskName)).toEqual(["compile-java-main", "run"]);
     expect(buildTasksOf(tasks, "report")).toEqual([]);
   });
 
   test("a root whose tasks are listed bare still owns its group", () => {
-    const tasks = parseBuildInspect(INSPECT_WORKSPACE_BARE_ROOT);
+    const tasks = parseTaskList(INSPECT_WORKSPACE_BARE_ROOT);
     expect(buildTasksOf(tasks, "workspace-sample").map(unqualifiedTaskName)).toEqual(["maven-dependencies"]);
     expect(buildTasksOf(tasks, "core").map(unqualifiedTaskName)).toEqual(["jar", "run"]);
   });
 
   test("a standalone listing belongs wholly to its project", () => {
-    const tasks = parseBuildInspect(INSPECT);
+    const tasks = parseTaskList(INSPECT);
     expect(tasks.every((t) => t.project === undefined)).toBe(true);
     expect(buildTasksOf(tasks, "anything")).toEqual(tasks);
     expect(tasks.map(unqualifiedTaskName)).toEqual(tasks.map((t) => t.name));

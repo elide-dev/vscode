@@ -1,4 +1,4 @@
-/** One flag a build task declares, as `elide build --inspect` lists it. */
+/** One flag a build task declares, as `elide build --list-tasks` lists it. */
 export interface BuildTaskOption {
   /** Flag name the CLI takes back, without the value or negation the listing decorates it with: `--debugger`. */
   option: string;
@@ -38,7 +38,7 @@ const OPTION_DECORATION = /[\s=[].*$/;
 const SCOPE_SEPARATOR = ":";
 
 /**
- * Parse the task table `elide build --inspect` prints (there is no JSON form).
+ * Parse the task table `elide build --list-tasks` prints (there is no JSON form).
  *
  * The table is indented under a `<n> tasks available:` header and ends at the first unindented line, which is the
  * `Global options:` section. Indented lines that are neither a task nor an option row (`no options declared`) are
@@ -49,7 +49,7 @@ const SCOPE_SEPARATOR = ":";
  * column zero. An unindented line then no longer ends the table by itself; a project name is told apart from a
  * trailing section (`Global options:`) by carrying neither whitespace nor a colon.
  */
-export function parseBuildInspect(text: string): BuildTaskInfo[] {
+export function parseTaskList(text: string): BuildTaskInfo[] {
   const lines = text.split("\n").map((line) => line.replace(/\s+$/, ""));
   let index = lines.findIndex((line) => HEADER.test(line));
   if (index < 0) return [];

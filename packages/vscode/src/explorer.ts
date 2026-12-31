@@ -151,7 +151,7 @@ export interface ElideExplorerApi {
  * counted.
  *
  * Everything but the build targets comes from the project model the sync already resolved, so expanding the tree
- * never shells out; `elide build --inspect` runs on first expansion of `Build targets` — or of a section above that
+ * never shells out; `elide build --list-tasks` runs on first expansion of `Build targets` — or of a section above that
  * lists one — and is cached until the next model change. Inside a workspace the listing covers every project of the
  * build graph wherever it is run from, so it is read once for the whole workspace.
  */
@@ -159,7 +159,7 @@ export class ElideProjectsView implements vscode.TreeDataProvider<ElideNode>, El
   private readonly changed = new vscode.EventEmitter<ElideNode | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
   private readonly subscriptions: vscode.Disposable[];
-  /** `elide build --inspect` tasks per workspace root (a standalone project's own), dropped when the model changes. */
+  /** `elide build --list-tasks` tasks per workspace root (a standalone project's own), dropped when the model changes. */
   private readonly buildTasks = new Map<string, BuildTaskInfo[]>();
   private buildGeneration = 0;
   /** Artifacts declared by each project's manifest, per project root, dropped when the model changes. */
@@ -574,7 +574,7 @@ export class ElideProjectsView implements vscode.TreeDataProvider<ElideNode>, El
     }
   }
 
-  /** `elide build --inspect` of the workspace `project` belongs to, run in the workspace root and cached. */
+  /** `elide build --list-tasks` of the workspace `project` belongs to, run in the workspace root and cached. */
   private async inspectBuild(project: ElideProject): Promise<BuildTaskInfo[]> {
     const root = project.workspaceRoot ?? project.root;
     const cached = this.buildTasks.get(root);
@@ -582,7 +582,7 @@ export class ElideProjectsView implements vscode.TreeDataProvider<ElideNode>, El
     const settings = readConfig(project.folder);
     const generation = this.buildGeneration;
     const dist = resolveElideDistribution({ explicitHome: settings.home });
-    const tasks = await new ElideCli(dist, root, settings.flags).buildInspect();
+    const tasks = await new ElideCli(dist, root, settings.flags).listTasks();
     if (generation === this.buildGeneration) this.buildTasks.set(root, tasks);
     return tasks;
   }

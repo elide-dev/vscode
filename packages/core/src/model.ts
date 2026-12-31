@@ -324,7 +324,7 @@ export async function buildProjectModels(cli: ElideCli, opts: BuildModelOptions 
   let previewTasks: BuildTaskInfo[] | undefined;
   if (projects.some((p) => p.manifest.android)) {
     opts.onProgress?.("Listing build tasks");
-    previewTasks = await cli.buildInspect(run);
+    previewTasks = await cli.listTasks(run);
   }
 
   let builds: Promise<unknown> = Promise.resolve();
@@ -499,7 +499,7 @@ async function queryProject(project: ProjectSpec, ctx: BuildContext, progress?: 
     try {
       // Empty source sets have no compile task; requesting one prevents every target in the build from running.
       const wanted = new Set(sets.map((setName) => `compile-java-${setName}`));
-      const targets = buildTasksOf(await cli.buildInspect(run), name)
+      const targets = buildTasksOf(await cli.listTasks(run), name)
         .filter((task) => wanted.has(unqualifiedTaskName(task)))
         .map((task) => task.name);
       if (targets.length > 0) await ctx.build(cli, targets, run);

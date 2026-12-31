@@ -371,7 +371,7 @@ export async function run(): Promise<void> {
   log("coverage ok");
 
   // 4g. Sidebar: the activity-bar view focuses, the tree exposes the project with its four groups, and the lazily
-  //     loaded build targets come from `elide build --inspect`.
+  //     loaded build targets come from `elide build --list-tasks`.
   await vscode.commands.executeCommand("elide.projects.focus");
   const explorer = await waitFor("extension explorer api", () => (extension.exports as ElideApi | undefined)?.explorer, 30_000, 500);
   const roots = (await explorer.getChildren()) as { kind: string; label: string; root: string }[];

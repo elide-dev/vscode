@@ -74,7 +74,7 @@ case "$*" in
   "info --json") echo '{"version":"1.7.0","components":{},"globalFlags":[],"commands":{}}' ;;
   install*) if [ -x "${home}/install-hook" ]; then "${home}/install-hook" || exit 1; fi ;;
   "toolchain list --json") echo '{}' ;;
-  "build --inspect") ;;
+  "build --list-tasks") ;;
   build*) exit 0 ;;
   "project export") if [ -f "${home}/export.json" ]; then cat "${home}/export.json"; else echo '{"name":"plain"}'; fi ;;
   *) echo "elide $1: unknown" >&2; exit 2 ;;

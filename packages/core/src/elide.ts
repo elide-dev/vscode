@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseElideRecord, renderElideRecord, type ElideRecord } from "./buildOutput.js";
-import { parseBuildInspect, type BuildTaskInfo } from "./buildTasks.js";
+import { parseTaskList, type BuildTaskInfo } from "./buildTasks.js";
 import { ElideCommandFailedError, ElideEnvironmentError, ElideNotFoundError, InvalidElideHomeError, ManifestParseError, UnsupportedElideVersionError } from "./errors.js";
 import { decodeInitTemplates, initArgs, type InitTemplate } from "./init.js";
 import { elideFlagArgs, elideInvocationArgs, installClassifierOptions } from "./invocation.js";
@@ -455,17 +455,17 @@ export class ElideCli {
     return typeof jdk?.home === "string" ? { home: jdk.home, runnable: jdk.runnable === true } : undefined;
   }
 
-  /** `elide build --inspect` → the build targets of the project and the options they accept. */
-  async buildInspect(opts: RunOptions = {}): Promise<BuildTaskInfo[]> {
+  /** `elide build --list-tasks` → the build targets of the project and the options they accept. */
+  async listTasks(opts: RunOptions = {}): Promise<BuildTaskInfo[]> {
     let text = "";
-    await this.spawn(["build", "--inspect", ...elideFlagArgs(this.flags)], {
+    await this.spawn(["build", "--list-tasks", ...elideFlagArgs(this.flags)], {
       ...opts,
       onLine: (line, stderr) => {
         if (!stderr) text += `${line}\n`;
         opts.onLine?.(line, stderr);
       },
     }, true);
-    return parseBuildInspect(text);
+    return parseTaskList(text);
   }
 
   /** `elide init --templates --json` → the project templates the CLI can generate. */
