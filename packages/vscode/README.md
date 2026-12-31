@@ -11,17 +11,17 @@ test, and debug commands are available from the editor.
 
 ## Features
 
-- **Project sync.** Opening a folder with `elide.pkl` imports the project model `elide install` writes
-  (`.dev/sync/project.json`): source sets with their resolved roots, classpaths, and the modules each compiles
+- **Project sync.** Opening a folder with `elide.pkl` imports the project model returned by `elide project export --resolved`
+  and cached under `.dev/vscode/`: source sets with their resolved roots, classpaths, and the modules each compiles
   against, for the root and every member. A model that is missing, out of date (a manifest or a Pkl module it reads
   changed, a dependency is gone, another Elide wrote it) or copied from another checkout is repaired by one
-  `elide install`; one still unusable afterwards fails the sync with **Sync Again**. Manifests nested inside another
+  resolved export; one still unusable afterwards fails the sync with **Sync Again**. Manifests nested inside another
   project (vendored checkouts, samples) are separate builds and are not imported,
   unless that project declares them as workspace members. Build outputs the model points into (generated sources,
   Android `R` and unpacked libraries) live in Elide's task trees under `.dev/out`; a build run outside a sync, in a
   terminal say, that moves them syncs the folder again without asking. A missing Elide component or pinned release
   (`.elideversion`) fails the sync with an action that installs it (`elide setup`, `elide use`) and syncs again.
-- **Multi-project workspaces.** A manifest declaring `workspace.members` is synced as one build: a single install at
+- **Multi-project workspaces.** A manifest declaring `workspace.members` is synced as one build: a single resolved export at
   the root, then every member's own source sets, classpath and JDK. A member consuming a sibling's artifact with
   `project("name")` depends on the sibling's modules, along with any siblings that artifact brings in the way Elide
   resolves the classpath, so code intelligence works across the workspace without first publishing those artifacts. Each member
@@ -56,7 +56,7 @@ test, and debug commands are available from the editor.
   projects, and a **Frequently used** section lists the five targets run most often from the sidebar itself — runs
   from the CLI, code lenses or the palette are not counted. Both are remembered per workspace.
 - **Activity.** The sidebar's **Activity** view lists every sync, task and Compose preview build of the window, live
-  while it runs: each step (reading the manifest, installing dependencies, resolving classpaths, generating
+  while it runs: each step (reading the model, resolving dependencies, generating
   resources, writing `workspace.json`), the `elide` commands it ran, and the build tasks those reported, each with
   its duration and share of the whole; a task Elide skipped is listed with the reason, such as `Up to date`, since its
   check takes time too. Tasks appear as they start, with the progress they
@@ -88,7 +88,7 @@ test, and debug commands are available from the editor.
 
 | | |
 | --- | --- |
-| [Elide](https://elide.dev) **1.7.0+**, writing the project model | Found via `elide.home`, `$ELIDE_HOME`, the platform install locations, or `PATH`. A project pinning an older release (`.elideversion`) is refused with the version found. A release whose `elide install` writes no project model imports no modules for a project without JVM work, and fails the sync for one with it. |
+| [Elide](https://elide.dev) **1.7.0+**, with `project export --resolved` | Found via `elide.home`, `$ELIDE_HOME`, the platform install locations, or `PATH`. A project pinning an older release (`.elideversion`) is refused with the version found. Projects without JVM work import their manifest without modules. |
 | **Kotlin by JetBrains** (`JetBrains.kotlin-server`, ≥ 0.0.11), for the default language server | Install it from the Marketplace and complete its region/data-sharing prompt. Not needed with Komodo, which requires an explicit native bundle or an Elide CLI implementing managed Komodo commands. |
 | A JDK | `$JAVA_HOME`, SDKMAN, `/Library/Java/JavaVirtualMachines`, `/usr/lib/jvm`, or `elide.jdk.home`. Elide's bundled JDK image cannot be used for symbol resolution: it ships without a `release` file. |
 | An Android SDK, for Android projects | `android.sdk` in the manifest, `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, or where the SDK installs itself on this platform. `Elide: Install Android SDK Components` installs what a build is missing. |
@@ -202,7 +202,7 @@ Build/sync need an Elide distribution supporting build extensions, selected with
 | `elide.kotlinLsp.komodo.pluginDirectory` | `""` | Developer compiler-plugin override. Empty uses the managed bundle's directory or an explicit developer executable's own plugins. |
 | `elide.kotlinLsp.komodo.javaHome` | `""` | Developer JDK input override. Empty uses Elide's resolved JDK inputs; an explicit developer executable instead inherits `JAVA_HOME`. |
 | `elide.kotlinLsp.komodo.maxHeap` | `""` | Native heap cap (`768m`, `1g`); empty leaves Komodo's default. |
-| `elide.install.classifiers` | `["sources"]` | Classifiers installed for declared Maven packages (`sources`, `docs`), by sync and the `install` task (`--slim --with …`); empty installs classes only. Elide's own Kotlin/JUnit jars have none. |
+| `elide.install.classifiers` | `["sources"]` | Classifiers installed for declared Maven packages (`sources`, `docs`), by the `install` task (`--slim --with …`); empty installs classes only. Elide's own Kotlin/JUnit jars have none. |
 | `elide.flags` | `[]` | `-f NAME[=VALUE]` build flags for every Elide invocation, project sync included. |
 | `elide.build.options`, `elide.run.options`, `elide.test.options`, `elide.install.options` | `{}` | Default CLI options per command. |
 | `elide.debug.adapter` | `"intellij"` | Attach with the JetBrains JVM debugger (`intellij`), Debugger for Java (`java`) or Komodo's Kotlin debugger (`komodo`). Unset, a Komodo folder uses `komodo`. |
@@ -291,7 +291,7 @@ it does not fail unrelated sync steps, discard resolved build models or report `
   scopes (`entity.name.function.composable.kotlin`, …) for themes that style them.
 
 Navigation keeps working while a file has errors. A library declaration opens read-only from its `-sources.jar`
-(`elide.install.classifiers` installs them for declared Maven packages), or as signatures rendered from the class
+(run the `install` task with `sources` in `elide.install.classifiers`, then sync), or as signatures rendered from the class
 files when there are none; these documents have `komodo-library:` URIs and are served by the server
 (`komodo/libraryContent`), never synchronized with it. Library items of a type or call hierarchy carry `jar:` URIs that
 VS Code cannot open.
@@ -468,9 +468,8 @@ archive attached: Elide unpacks each one into `.dev/android/libraries/<group>/<a
 against the `classes.jar` inside it, and a sync unpacks what is missing so symbols resolve before the first build.
 
 Two more entries appear there for an Android project: the **Android API `<level>` platform** (the `android.jar`
-every Android source compiles against) and the **Android resources of `<artifact>`** (the generated `R`). Neither
-is on the compile classpath — the device carries the framework and the APK's dex carries `R` — so a sync reads
-them from the provided classpath, and generates the `R` classes it does not find with `android-r-<artifact>`.
+every Android source compiles against) and the **Android resources of `<artifact>`** (the generated `R`). Sync reads both
+from the resolved compile classpath, generates missing `R` classes with `android-r-<artifact>` and exports again.
 Classes left on disk that Elide's build state no longer records (state lost, or a build stopped mid-way) are
 generated again the same way rather than left out.
 

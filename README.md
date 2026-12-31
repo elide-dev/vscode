@@ -45,14 +45,12 @@ and a pinned (`&version=`) link.
 
 Opening a folder that contains `elide.pkl` runs a **sync**:
 
-1. `elide project export` — the project manifest as JSON (declared source sets, Kotlin compiler options,
-   entrypoints). One additional `elide project export --format=intellij` per workspace supplies Elide's resolved
-   source conventions for every member, including `src/main/kotlin`; the extension does not reconstruct them
-   from raw manifest defaults. Explicit source selectors remain intact. Before that, `elide info --json` reports the
-   effective Elide version (the pinned one, when `.elideversion` pins one), its commands and its components.
-2. `elide install` — only when the lockfile (`.dev/elide.lock*.bin`) is older than the manifest.
-3. The compile classpath of every compilable source set (plus the runtime and Android `provided` ones an Android
-   project needs): one `elide classpath --json <set>:<usage>…` per project.
+1. `elide info --json` reports the effective Elide version, commands and components, respecting `.elideversion`.
+2. The extension checks its cached bundle under `.dev/vscode/` against the checkout, Elide version, build flags,
+   manifest inputs and dependency files. If needed, `elide project export --resolved` resolves missing prerequisites
+   and returns the project's source sets, classpaths and module dependencies. An unusable export fails the sync.
+3. Android projects build missing unpacked libraries and resource identifiers, then export again. Projects without
+   JVM work use the plain `elide project export` manifest and import no modules.
 4. `workspace.json` is written at the workspace folder root in the Kotlin LSP's JSON workspace format (one module per
    source set, one library per jar with `-sources.jar`/`-javadoc.jar` attached when present, the selected JDK as SDK,
    Kotlin language/API level and free compiler args as kotlinc flags).
@@ -66,8 +64,7 @@ project does not invoke: only the outermost manifest of each tree is imported, a
 trigger a sync.
 
 The exception is an Elide workspace: a root manifest declaring `workspace.members` is resolved with its members, the
-way the CLI builds them as one graph. `elide install` runs once at the root (the lockfile check weighs every member's
-manifest), and each member's classpath is then read by the CLI invoked in that member's directory. A member's
+way the CLI builds them as one graph. A single resolved export at the root includes eligible members. A member's
 classpath names a sibling's JAR as the path that sibling's build writes (`<member>/../<sibling>/.dev/artifacts/jar/…`);
 that entry is not a library but a module dependency on the source sets the JAR packages, exported so it carries
 through, which lets the Kotlin LSP resolve sibling code without building it. Once synced, every member is a project of
@@ -308,11 +305,8 @@ The sync reads three things beyond the usual manifest decoding:
 - The resource, asset and native-library directories of each artifact, added as resource roots of the source sets
   it packages. Applications and libraries fall back to existing `src/main/res`, `src/main/assets` and
   `src/main/jniLibs`; features use only their explicitly declared directories and never inherit the base app's.
-- The **provided** classpath of each source set, which is where an Android build puts the platform `android.jar`
-  and the generated `R` classes: the device carries the framework and the APK's own dex carries `R`, so neither is
-  on the compile or runtime classpath the rest of the model is built from, and without them nothing `android.*`
-  and no resource identifier resolves. `R` is listed only once the target that compiles it has run, so a sync that
-  does not find it runs `elide build android-r-<artifact>` first.
+- The resolved compile classpath includes the platform `android.jar` and generated `R` classes. A sync that
+  does not find `R` runs `elide build android-r-<artifact>` and exports the model again.
 
 An application consuming a workspace sibling's Android library reads that library's **staged** `classes.jar`
 (`<lib>/.dev/android/<artifact>/classes.jar`), never its published `.aar`. That path is recognized the same way a
@@ -325,7 +319,7 @@ A **published** `.aar` is a dependency rather than a sibling's output. Elide unp
 the extension names the library by the coordinate that path spells out and attaches the `-sources.jar` of the
 archive from the Maven repository — the same library the jar of a non-Android dependency would be. Resolving a
 classpath does not unpack anything, so a sync that finds a directory missing runs `elide build android-libraries`
-once before building the model; without it the language server would be handed jars that are not there.
+once before exporting again; without it the language server would be handed jars that are not there.
 
 The SDK is located the way a build locates it: `android.sdk` in the manifest, then `$ANDROID_HOME`, then
 `$ANDROID_SDK_ROOT`, then the platform's own install location (`~/Library/Android/sdk`, `~/Android/Sdk`,
@@ -601,7 +595,7 @@ standalone `tsc` build. They do not install Node.js types or change the project'
 | `elide.kotlinLsp.writeWorkspaceJson` | `true` | Write `<folder>/workspace.json` for the JetBrains server; never for a Komodo folder. |
 | `elide.kotlinLsp.server` | `"jetbrains"` | `komodo` (experimental): native Kotlin services; requires an explicit bundle or a CLI with managed Komodo commands. |
 | `elide.kotlinLsp.komodo.path`, `.pluginDirectory`, `.javaHome`, `.maxHeap` | `""` | Overrides for executable, compiler plugins, JDK inputs and heap. Empty requires Elide's managed-resolution command. |
-| `elide.install.classifiers` | `["sources"]` | Classifiers installed for declared Maven packages (`sources`, `docs`); empty installs classes only. Elide's own Kotlin/JUnit jars have none. |
+| `elide.install.classifiers` | `["sources"]` | Classifiers fetched by the `install` task for declared Maven packages (`sources`, `docs`); empty installs classes only. Elide's own Kotlin/JUnit jars have none. |
 | `elide.flags` | `[]` | `-f NAME[=VALUE]` build flags for every invocation, sync included; changing them marks the model stale. |
 | `elide.build.options` | `{}` | Default options for `elide build`, e.g. `{ "no-cache": true }`. |
 | `elide.run.options` | `{}` | Default options for `elide run`. |

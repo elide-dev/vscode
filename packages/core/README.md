@@ -8,11 +8,11 @@ is referenced anywhere in this package.
 
 | Module | Responsibility |
 | --- | --- |
-| `elide.ts` | Locate an Elide distribution (explicit home, `$ELIDE_HOME`, platform install locations, `PATH`) and run CLI commands (`project export` / `manifest`, `install`, `classpath` / batched `classpath --json`, `build`) with `ELIDE_PROGRESS=json`. |
+| `elide.ts` | Locate an Elide distribution (explicit home, `$ELIDE_HOME`, platform install locations, `PATH`) and run CLI commands (`project export`, `project export --resolved`, `classpath` / batched `classpath --json`, `build`) with `ELIDE_PROGRESS=json`. |
 | `buildOutput.ts` | Read what Elide reports about a build: `ELIDE_PROGRESS=json` records, and the text an older CLI prints. |
 | `timeline.ts`, `commandTimeline.ts` | Time an operation as a tree of steps, and follow each CLI process it starts as a step with its build tasks, their progress and a live status line. |
 | `manifest.ts` | Decode the exported project JSON into a typed manifest: source sets, Kotlin compiler options, entrypoints, JVM settings. |
-| `syncModel.ts` | Read the project model `elide install` writes (`.dev/sync/project.json`, `elide.project.sync` v1), refusing one that is missing, unreadable, of another version, copied from another checkout, or stale. |
+| `syncModel.ts` | Validate and cache the bundle returned by `elide project export --resolved` (`.dev/vscode/projects.json`, `elide.project.sync` v1), refusing one that is missing, unreadable, of another version, copied from another checkout, or stale. |
 | `sourceRoots.ts`, `libraries.ts` | Group source roots into content roots and resolve classpath entries into libraries with attached `-sources.jar` / `-javadoc.jar`. |
 | `jdk.ts` | Discover installed JDKs (SDKMAN, macOS, Linux, Windows locations) and pick one matching the project's `jvm.target`. |
 | `model.ts` | The editor's project model built from Elide's: projects, modules, libraries, module edges, SDK. |
@@ -37,7 +37,7 @@ import { ElideCli, buildProjectModels, resolveElideDistribution, writeKotlinLspW
 const distribution = resolveElideDistribution();
 const cli = new ElideCli(distribution, projectRoot);
 // The project first, then the members it declares when it is the root of an Elide workspace. Requires an Elide
-// that writes the project model during `elide install`.
+// that supports `elide project export --resolved`.
 const models = await buildProjectModels(cli);
 await writeKotlinLspWorkspace(models, workspaceRoot);
 ```

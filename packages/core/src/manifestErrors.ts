@@ -27,7 +27,7 @@ export interface ManifestError {
 const HEADERS = ["Manifest error:", "Manifestfehler:", "Error de manifiesto:", "Erreur de manifeste:", "Ошибка манифеста:", "Помилка маніфесту:"];
 /**
  * How `elide install` reports the same failure, in English only: Pkl's own rendering, `–– Pkl Error ––` banner
- * included, after this prefix. A sync whose model is stale evaluates the manifest in `install` first.
+ * included, after this prefix.
  */
 const INSTALL_HEADER = "elide: manifest resolution failed: (?:[–-]+ Pkl Error [–-]+)?";
 const HEADER = new RegExp(`^(?:${HEADERS.join("|")}|${INSTALL_HEADER})\\s?(.*)$`);

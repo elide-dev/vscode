@@ -9,7 +9,7 @@ import { parseElideRecord, renderElideRecord, type ElideRecord } from "./buildOu
 import { parseTaskList, type BuildTaskInfo } from "./buildTasks.js";
 import { ElideCommandFailedError, ElideEnvironmentError, ElideNotFoundError, InvalidElideHomeError, ManifestParseError, UnsupportedElideVersionError } from "./errors.js";
 import { decodeInitTemplates, initArgs, type InitTemplate } from "./init.js";
-import { elideFlagArgs, elideInvocationArgs, installClassifierOptions } from "./invocation.js";
+import { elideFlagArgs } from "./invocation.js";
 import { decodeManifest, type Manifest } from "./manifest.js";
 import { pklModuleReferences } from "./pkl.js";
 import { isPathUnder, normalizePath } from "./sourceRoots.js";
@@ -427,14 +427,10 @@ export class ElideCli {
     return answers;
   }
 
-  /**
-   * `elide install`. Omitting `with` keeps the CLI default, which downloads sources *and* javadoc for every declared
-   * Maven package; a `with` array pins the set exactly ({@link installClassifierOptions}), so `[]` installs classes
-   * only and `["sources"]` skips the javadoc download. Elide's own toolchain jars (kotlin-stdlib, kotlin-test, JUnit)
-   * are published without classifiers either way.
-   */
-  async install(opts: RunOptions & { with?: readonly string[] } = {}): Promise<void> {
-    await this.run(elideInvocationArgs("install", { flags: this.flags, ...(opts.with ? { options: installClassifierOptions(opts.with) } : {}) }), opts);
+  /** The root and its members as one resolved project bundle. */
+  async resolvedProjects(opts: RunOptions = {}): Promise<string> {
+    const { stdout } = await this.spawn(["project", "export", "--resolved", ...elideFlagArgs(this.flags)], opts, true);
+    return stdout;
   }
 
   /**

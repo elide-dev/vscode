@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -58,21 +58,21 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-/**
- * A stand-in `elide` for the project at `root`, logging every invocation. `install` runs `<home>/install-hook` when
- * one is written (absent, the install changes nothing); `project export` prints `<home>/export.json` when written.
- */
+/** A stand-in CLI that returns the fixture bundle independently of the editor cache. */
 function standIn(root: string) {
   const home = tempDir("elide-home-");
   const log = path.join(home, "argv.log");
   mkdirSync(path.join(home, "bin"));
+  const resolved = path.join(home, "resolved.json");
+  writeFileSync(resolved, existsSync(syncModelFile(root)) ? readFileSync(syncModelFile(root)) :
+    JSON.stringify({ format: "elide.project.sync", version: 1, projects: [] }));
   writeFileSync(
     path.join(home, "bin", "elide"),
     `#!/bin/sh
 echo "$*" >> "${log}"
 case "$*" in
   "info --json") echo '{"version":"1.7.0","components":{},"globalFlags":[],"commands":{}}' ;;
-  install*) if [ -x "${home}/install-hook" ]; then "${home}/install-hook" || exit 1; fi ;;
+  "project export --resolved"*) cat "${resolved}" ;;
   "toolchain list --json") echo '{}' ;;
   "build --list-tasks") ;;
   build*) exit 0 ;;
@@ -86,10 +86,7 @@ esac
     home,
     cli: new ElideCli(distributionAt(home), root),
     argv: (): string[] => readFileSync(log, "utf8").trim().split("\n"),
-    hook: (script: string) => {
-      writeFileSync(path.join(home, "install-hook"), `#!/bin/sh\n${script}\n`);
-      chmodSync(path.join(home, "install-hook"), 0o755);
-    },
+    resolved,
   };
 }
 
@@ -101,12 +98,12 @@ const byName = (models: ProjectModel[], project: string, module: string): Module
 const libraryNames = (models: ProjectModel[], project: string, module: string) => byName(models, project, module).libraries;
 
 describe("buildProjectModels", () => {
-  test("a fresh workspace is imported from its project models without installing", async () => {
+  test("a fresh workspace is imported from its project models without another export", async () => {
     const root = fixture("workspace");
     const { cli, argv } = standIn(root);
     const models = await build(cli);
 
-    expect(argv()).not.toContain("install");
+    expect(argv()).not.toContain("project export --resolved");
     expect(models.map((m) => m.name)).toEqual(["shop", "lib", "app"]);
     const [shop, lib, app] = models as [ProjectModel, ProjectModel, ProjectModel];
     expect(shop.modules).toEqual([]);
@@ -182,31 +179,59 @@ describe("buildProjectModels", () => {
     ]);
   });
 
-  test("a forced install runs even when the model is current", async () => {
+  test("a cold sync exports one workspace bundle per flag set and never uses install", async () => {
     const root = fixture("workspace");
     const { cli, argv } = standIn(root);
-    await buildProjectModels(cli, { forceInstall: true, jdk: { override: "/nonexistent" } });
-    expect(argv().filter((args) => args.startsWith("install"))).toHaveLength(1);
+    rmSync(syncModelFile(root));
+    const flagged = new ElideCli(cli.dist, root, ["ci"]);
+    for (const current of [cli, flagged, cli, flagged]) {
+      expect((await build(current)).map((project) => project.name)).toEqual(["shop", "lib", "app"]);
+    }
+    expect(argv().filter((args) => args.startsWith("project") || args.startsWith("install"))).toEqual([
+      "project export --resolved",
+      "project export --resolved -f ci",
+    ]);
   });
 
-  test("a stale model is installed again, and an install that leaves it stale fails the sync", async () => {
+  test("a malformed forced export cannot replace a usable cache", async () => {
     const root = fixture("workspace");
-    const { cli, argv, home, hook } = standIn(root);
+    const { cli, resolved } = standIn(root);
+    writeFileSync(resolved, "not JSON");
+    await expect(buildProjectModels(cli, { forceExport: true })).rejects.toBeInstanceOf(ProjectModelError);
+    expect((await build(cli)).map((project) => project.name)).toEqual(["shop", "lib", "app"]);
+  });
+
+  test("a member opened alone imports only the member, independent of the workspace cache", async () => {
+    const root = fixture("workspace");
+    const member = path.join(root, "app");
+    const { cli, resolved } = standIn(member);
+    const bundle = JSON.parse(readFileSync(syncModelFile(root), "utf8"));
+    bundle.projects = bundle.projects.filter((project: { root: string }) => project.root === member);
+    writeFileSync(resolved, JSON.stringify(bundle));
+    expect((await build(cli)).map((project) => project.name)).toEqual(["app"]);
+  });
+
+  test("a forced export runs even when the model is current", async () => {
+    const root = fixture("workspace");
+    const { cli, argv } = standIn(root);
+    await buildProjectModels(cli, { forceExport: true, jdk: { override: "/nonexistent" } });
+    expect(argv().filter((args) => args.startsWith("project export --resolved"))).toHaveLength(1);
+  });
+
+  test("a stale model is refreshed, and an export that leaves it stale fails the sync", async () => {
+    const root = fixture("workspace");
+    const { cli, argv, resolved } = standIn(root);
     const versions = `guava = "33.5.0-jre"\n`;
     writeFileSync(path.join(root, "versions.pkl"), versions);
     const digest = createHash("sha256").update(versions).digest("hex");
-    mkdirSync(path.join(home, "next"));
-    const copies = ["", "lib", "app"].map((project) => {
-      const file = syncModelFile(path.join(root, project));
-      const model = JSON.parse(readFileSync(file, "utf8"));
+    const bundle = JSON.parse(readFileSync(resolved, "utf8"));
+    for (const model of bundle.projects) {
       for (const input of model.inputs) if (input.path.endsWith("/versions.pkl")) input.sha256 = digest;
-      const next = path.join(home, "next", `${project || "root"}.json`);
-      writeFileSync(next, JSON.stringify(model));
-      return `cp "${next}" "${file}"`;
-    });
-    hook(copies.join("\n"));
+    }
+    writeFileSync(resolved, JSON.stringify(bundle));
+    await build(cli);
     expect((await build(cli)).map((m) => m.name)).toEqual(["shop", "lib", "app"]);
-    expect(argv().filter((args) => args.startsWith("install"))).toHaveLength(1);
+    expect(argv().filter((args) => args.startsWith("project export --resolved"))).toHaveLength(1);
 
     const untouched = fixture("workspace");
     writeFileSync(path.join(untouched, "versions.pkl"), versions);
@@ -224,12 +249,12 @@ describe("buildProjectModels", () => {
     expect((error as ProjectModelError).problem).toMatchObject({ kind: "foreign", root });
   });
 
-  test("a project Elide writes no model for imports no modules; one with JVM work fails the sync", async () => {
+  test("a project without a resolved model imports no modules; one with JVM work fails the sync", async () => {
     const plain = tempDir("elide-sync-plain-");
     const models = await build(standIn(plain).cli);
     expect(models).toHaveLength(1);
     expect(models[0]!.modules).toEqual([]);
-    expect(models[0]!.warnings.some((w) => /wrote no project model/.test(w))).toBe(true);
+    expect(models[0]!.warnings.some((w) => /no JVM model/.test(w))).toBe(true);
 
     const android = tempDir("elide-sync-android-");
     const { cli, home } = standIn(android);
@@ -241,8 +266,9 @@ describe("buildProjectModels", () => {
 
   test("only JVM source sets of a known kind become modules", async () => {
     const root = fixture("workspace");
-    const file = syncModelFile(path.join(root, "lib"));
-    const model = JSON.parse(readFileSync(file, "utf8"));
+    const file = syncModelFile(root);
+    const bundle = JSON.parse(readFileSync(file, "utf8"));
+    const model = bundle.projects[1];
     const set = (sourceSet: string, type: string, platform: string) => ({
       name: `lib.${sourceSet}`,
       sourceSet,
@@ -259,7 +285,7 @@ describe("buildProjectModels", () => {
       classpath: { compile: [], runtime: [] },
     });
     model.modules.push(set("iosMain", "source", "ios"), set("tools", "other", "jvm"));
-    writeFileSync(file, JSON.stringify(model));
+    writeFileSync(file, JSON.stringify(bundle));
     const models = await build(standIn(root).cli);
     expect(models.find((m) => m.name === "lib")!.modules.map((m) => m.name)).toEqual(["lib.main", "lib.test"]);
   });
@@ -277,7 +303,7 @@ describe("buildProjectModels", () => {
     expect(models[0]!.android?.compileSdk).toBe(36);
     expect(models[0]!.android?.targets.map((t) => [t.name, t.kind])).toEqual([["app", "apk"]]);
     expect(argv()).not.toContain("build android-libraries");
-    expect(argv()).not.toContain("install");
+    expect(argv()).not.toContain("project export --resolved");
   });
 
   test("an Android library that is not unpacked, or R that was never generated, is built and the model written again", async () => {
@@ -287,7 +313,7 @@ describe("buildProjectModels", () => {
     await build(libraries.cli);
     const log = libraries.argv();
     expect(log.indexOf("build android-libraries")).toBeGreaterThanOrEqual(0);
-    expect(log.indexOf("install")).toBeGreaterThan(log.indexOf("build android-libraries"));
+    expect(log.lastIndexOf("project export --resolved")).toBeGreaterThan(log.indexOf("build android-libraries"));
 
     const generated = fixture("android");
     rmSync(path.join(generated, ".dev/out/android-r-app/trees/t8de9e789d61b491bb3b08ce2/android/app/r-classes"), { recursive: true });
@@ -295,6 +321,6 @@ describe("buildProjectModels", () => {
     await build(r.cli);
     const rLog = r.argv();
     expect(rLog.indexOf("build android-r-app")).toBeGreaterThanOrEqual(0);
-    expect(rLog.indexOf("install")).toBeGreaterThan(rLog.indexOf("build android-r-app"));
+    expect(rLog.lastIndexOf("project export --resolved")).toBeGreaterThan(rLog.indexOf("build android-r-app"));
   });
 });

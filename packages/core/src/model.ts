@@ -22,7 +22,7 @@ import { DEFAULT_LIBRARIES_ROOT, libraryFor, type LibraryModel } from "./librari
 import type { AndroidArtifactKind, Manifest, SourceSet, SourceSetType } from "./manifest.js";
 import { outputRoot } from "./outputs.js";
 import { groupContentRoots, isPathUnder, normalizePath } from "./sourceRoots.js";
-import { ProjectModelError, readSyncedProjects, syncModelFile, type SyncedRead, type SyncModel, type SyncModule } from "./syncModel.js";
+import { ProjectModelError, exportSyncedProjects, readSyncedProjects, syncModelFile, type SyncedRead, type SyncModel, type SyncModule } from "./syncModel.js";
 import { ArtifactIndex, artifactProjectRoot, packagedSourceSets, projectName } from "./workspace.js";
 
 export type { LibraryModel } from "./libraries.js";
@@ -132,7 +132,7 @@ export interface AndroidTargetModel {
 }
 
 export interface BuildModelOptions {
-  /** The steps the workspace takes as a whole: reading the project model, installing dependencies. */
+  /** The steps the workspace takes as a whole: reading the project model, resolving dependencies. */
   onProgress?: (step: string) => void;
   onLine?: (line: string, stderr: boolean) => void;
   onCommand?: RunOptions["onCommand"];
@@ -143,13 +143,8 @@ export interface BuildModelOptions {
    */
   onProject?: (name: string) => ProjectProgress;
   signal?: AbortSignal;
-  /**
-   * Exact classifier set for `elide install` (`sources`, `docs`). Omitted: the CLI default (sources and javadoc);
-   * `[]`: classes only.
-   */
-  installWith?: readonly string[];
-  /** Run `elide install` even when the project model is current. */
-  forceInstall?: boolean;
+  /** Refresh even a current bundle when settings or build outputs change. */
+  forceExport?: boolean;
   jdk?: ResolveJdkOptions;
   exists?: (p: string) => boolean;
 }
@@ -169,7 +164,7 @@ const EXCLUDED_AT_ROOT = [".dev", "node_modules", ".git"];
 
 /**
  * One project a model is built for: where it is, the CLI focused on it, its decoded manifest, and the project model
- * Elide wrote for it. A project without one (no JVM work, or an Elide that writes none) imports no modules.
+ * Elide exported for it. A project without one (no JVM work) imports no modules.
  */
 interface ProjectSpec {
   name: string;
@@ -252,8 +247,8 @@ async function syncedSpecs(
 ): Promise<{ projects: ProjectSpec[]; lexical: (p: string) => string }> {
   if (read.problem) {
     if (read.problem.kind !== "missing") throw new ProjectModelError(read.problem, root, elideVersion);
-    // Elide writes no model for a project without JVM work, so a manifest-only workspace is one where nothing is
-    // imported. A project with an Android block or a JAR has JVM work: no model there means an Elide without one.
+    // Elide exports no model for a project without JVM work, so a manifest-only workspace is one where nothing is
+    // imported. A project with an Android block or a JAR has JVM work: an empty export there is invalid.
     const manifest = await cli.manifest(run);
     if (manifest.android !== undefined || Object.keys(manifest.jars).length > 0) throw new ProjectModelError(read.problem, root, elideVersion);
     const members = await Promise.all(manifest.workspaceMembers.map((entry) => manifestOnlySpec(cli, normalizePath(path.resolve(root, entry)), run)));
@@ -292,15 +287,8 @@ async function syncedSpecs(
  * Resolve the models of the Elide project the CLI points at and of the workspace members it declares: the project
  * first, then the members in declaration order. A standalone project is a workspace of one.
  *
- * What a project is made of — source sets, their roots, classpaths, and the modules each compiles against — is the
- * project model `elide install` writes (`.dev/sync/project.json`), read for the root and every member. A model that
- * is missing, stale, copied from another checkout or written by another Elide is repaired by one `elide install` at
- * the root; one that is still unusable afterwards fails the sync with {@link ProjectModelError}.
- *
- * What the models' classpaths name but no install produces (unpacked Android libraries, generated `R`) is built by
- * one `elide build` at the root, after which the models are written again. The projects then resolve concurrently
- * what only the machine can say: generated annotation-processor sources and the JDK. The first project that fails
- * cancels the others.
+ * Repair an unusable cache with one resolved export at the root. Android builds can change classpath entries,
+ * so export again after preparing them. The projects then resolve generated sources and JDKs concurrently.
  */
 export async function buildProjectModels(cli: ElideCli, opts: BuildModelOptions = {}): Promise<ProjectModel[]> {
   const root = normalizePath(path.resolve(cli.projectRoot));
@@ -313,11 +301,10 @@ export async function buildProjectModels(cli: ElideCli, opts: BuildModelOptions 
   const elideVersion = await cli.version(run);
 
   opts.onProgress?.("Reading the project model");
-  let read = await readSyncedProjects(root, elideVersion);
-  if (opts.forceInstall || read.problem) {
-    opts.onProgress?.("Installing dependencies");
-    await cli.install({ ...run, with: opts.installWith });
-    read = await readSyncedProjects(root, elideVersion);
+  let read = opts.forceExport ? undefined : await readSyncedProjects(root, elideVersion, cli.flags);
+  if (!read || read.problem) {
+    opts.onProgress?.("Exporting the resolved project model");
+    read = await exportSyncedProjects(cli, elideVersion, run);
   }
   const { projects, lexical } = await syncedSpecs(cli, root, read, elideVersion, run);
 
@@ -349,7 +336,7 @@ export async function buildProjectModels(cli: ElideCli, opts: BuildModelOptions 
 
   // A published `.aar` reaches a classpath as the `classes.jar` of the directory `android-libraries` explodes it
   // into, and the Android framework and `R` reach the compile classpath as provided entries; `R` only once the target
-  // compiling it has run, since the classpath is read from its recorded output. An install resolves none of those
+  // compiling it has run, since the classpath is read from its recorded output. An export does not build those
   // trees, so they are built once for the whole workspace before any project is read, and the models written again.
   const needs = new Map<ProjectSpec, AndroidPreparation>();
   for (const project of projects) {
@@ -373,15 +360,14 @@ export async function buildProjectModels(cli: ElideCli, opts: BuildModelOptions 
       : libraries ? "Unpacking Android libraries" : "Generating Android resource identifiers");
     failures = await prepareProjects(cli, projects, needs, ctx);
     opts.onProgress?.("Refreshing the project model");
-    await cli.install({ ...run, with: opts.installWith });
-    const refreshed = await readSyncedProjects(root, elideVersion);
+    const refreshed = await exportSyncedProjects(cli, elideVersion, run);
     if (refreshed.problem) throw new ProjectModelError(refreshed.problem, root, elideVersion);
     const models = new Map([refreshed.synced.root, ...refreshed.synced.members.flatMap((m) => (m.model ? [m.model] : []))]
       .map((model) => [normalizePath(model.root), model]));
     for (const project of projects) {
       if (!project.sync) continue;
       const model = models.get(normalizePath(project.sync.root));
-      if (!model) throw new ProjectModelError({ kind: "missing", file: syncModelFile(project.root) }, root, elideVersion);
+      if (!model) throw new ProjectModelError({ kind: "missing", file: syncModelFile(root, cli.flags) }, root, elideVersion);
       project.sync = model;
       project.manifest = syncedManifest(model);
     }
@@ -526,7 +512,7 @@ function assembleProject(project: ProjectSpec, answers: ProjectAnswers, ctx: Bui
   const { jdk, warnings } = answers;
   const fileExists = opts.exists ?? existsSync;
   if (!sync) {
-    warnings.push(`Elide wrote no project model for this project: it has no JVM sources or dependencies to resolve, or Elide ${ctx.elideVersion} predates the project model. No modules are imported.`);
+    warnings.push(`This project has no JVM model. No modules are imported.`);
   }
 
   // `res/` and `assets/` are the artifact's, not a source set's: the manifest declares them per Android artifact,

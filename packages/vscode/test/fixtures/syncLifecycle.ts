@@ -251,28 +251,14 @@ try {
       assert.equal(JSON.stringify([...folderSettings]), preferences, "runtime disable never rewrites engine preferences");
     }
     assert.ok(reloads.length > 0, "JetBrains reload continues independently");
-  } else if (scenario === "install-failure") {
+  } else if (scenario === "export-failure") {
     const app = await openFolder("app");
-    const offline = new core.ElideCommandFailedError(["install", "--slim", "--with=sources"], 1, "error: could not resolve com.example:lib:1.0 (network is unreachable)");
-    build = async (projectRoot, options) => {
-      if (options.installWith) throw offline;
-      return [model(projectRoot)];
-    };
+    const offline = new core.ElideCommandFailedError(["project", "export", "--resolved"], 1, "error: could not resolve com.example:lib:1.0 (network is unreachable)");
+    build = async () => { throw offline; };
     await workspace.syncFolder(app as never, "manual");
-    assert.equal(builds.length, 1, "an install failure is not retried without the classifier flags");
-    assert.equal(workspace.lastError(app as never), offline.message, "the sync reports the install's own failure");
+    assert.equal(builds.length, 1, "a failed export is not retried as a manifest-only sync");
+    assert.equal(workspace.lastError(app as never), offline.message);
     assert.equal(operations().at(-1)?.state, "failed");
-
-    // A release that predates the flags installs with its defaults, forced as the first attempt was.
-    builds.length = 0;
-    const unknown = new core.ElideCommandFailedError(["install", "--slim", "--with=sources"], 2, "Unknown options: '--slim', '--with=sources'");
-    build = async (projectRoot, options) => {
-      if (options.installWith) throw unknown;
-      return [model(projectRoot)];
-    };
-    await workspace.syncFolder(app as never, "manual");
-    assert.deepEqual(builds.map(({ options }) => [options.installWith, options.forceInstall]), [[["sources"], true], [undefined, true]]);
-    assert.equal(workspace.lastError(app as never), undefined);
   } else if (scenario === "member-manifest") {
     const folder = await openFolder("ws", [".", "app", "lib"]);
     const wsRoot = folder.uri.fsPath;
@@ -281,7 +267,7 @@ try {
     assert.equal(workspace.manifestOwner(app as never), undefined, "a nested manifest no sync has read is not the root's");
     // The root's sync fails on its member's manifest before any member is tracked.
     build = async () => {
-      throw new core.ElideCommandFailedError(["project", "export"], 1, "manifest: app/elide.pkl: cannot find property", wsRoot);
+      throw new core.ElideCommandFailedError(["project", "export", "--resolved"], 1, "manifest: app/elide.pkl: cannot find property", wsRoot);
     };
     await workspace.syncFolder(folder as never, "startup");
     assert.equal(workspace.manifestOwner(app as never)?.root, wsRoot, "fixing the member's manifest makes the root stale");
@@ -346,7 +332,7 @@ try {
   } else if (scenario === "remove-folder") {
     const app = await openFolder("app");
     build = async () => {
-      throw new core.ElideCommandFailedError(["project", "export"], 1, "manifest: cannot find property", app.uri.fsPath);
+      throw new core.ElideCommandFailedError(["project", "export", "--resolved"], 1, "manifest: cannot find property", app.uri.fsPath);
     };
     await workspace.syncFolder(app as never, "startup");
     assert.equal(diagnostics.size, 1, "the failed sync points at the manifest");
@@ -421,12 +407,14 @@ try {
     await until(() => operations().length === 2 && !workspace.isSyncing(app as never), "a sync with the new distribution");
     assert.equal(workspace.lastError(app as never), undefined);
     // Whatever else the model was resolved with leaves it out of date, without syncing on its own.
-    for (const key of ["elide.jdk.home", "elide.install.classifiers", "elide.flags", "elide.home"]) {
+    workspace.settingsChanged(changed("elide.install.classifiers") as never);
+    assert.equal(workspace.isStale(app as never), false, "install task options do not affect the resolved export");
+    for (const key of ["elide.jdk.home", "elide.flags", "elide.home"]) {
       await workspace.syncFolder(app as never, "manual");
       workspace.settingsChanged(changed(key) as never);
       assert.equal(workspace.isStale(app as never), true, `${key} leaves the model out of date`);
     }
-    assert.equal(operations().length, 6);
+    assert.equal(operations().length, 5);
     // Komodo runs from the distribution: a new elide.home restarts it with the models the folder has.
     folderSettings.get(app.uri.fsPath)!["kotlinLsp.server"] = "komodo";
     await workspace.syncFolder(app as never, "manual");

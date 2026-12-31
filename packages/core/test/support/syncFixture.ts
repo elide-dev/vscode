@@ -1,6 +1,5 @@
-// The project model fixtures are the runtime's `packages/base/test-resources/fixtures/project-sync`, copied
-// byte-identically: captured from `elide install` on these trees with one source file under each listed root; paths
-// outside the root are rewritten under `${ROOT}`.
+// Assemble the runtime's project-sync fixture models into a root-first resolved export.
+import { syncModelFile } from "../../src/syncModel.js";
 import {
   mkdirSync,
   mkdtempSync,
@@ -24,8 +23,8 @@ export const ANDROIDX_CORE_CLASSES =
 const STORE_TREE = /^(.*\/\.dev\/out\/[^/]+)\/trees\/(t[0-9a-f]{24})\//;
 
 /**
- * A fresh copy of the fixture `name` in a temporary directory (its real path), with each model written to its
- * project's `.dev/sync/project.json` and `${ROOT}` replaced by that directory. Every classpath entry exists, except
+ * A fresh copy of the fixture `name` with a cached bundle and `${ROOT}` replaced by its real temporary path.
+ * Every classpath entry exists, except
  * workspace build outputs (`.dev/artifacts`), which a build makes; `r-classes` entries are directories. A task whose
  * output tree an entry lies in names that tree in its `latest.tree`, as the build leaves it.
  */
@@ -33,13 +32,14 @@ export function materializeSyncFixture(name: "workspace" | "android"): { root: s
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), `elide-sync-${name}-`)));
   const source = path.join(FIXTURES, name);
   copyTree(source, root, "models");
-  for (const file of readdirSync(path.join(source, "models"))) {
-    const text = readFileSync(path.join(source, "models", file), "utf8").replaceAll("${ROOT}", root);
-    const project = file === "root.json" ? root : path.join(root, path.basename(file, ".json"));
-    mkdirSync(path.join(project, ".dev", "sync"), { recursive: true });
-    writeFileSync(path.join(project, ".dev", "sync", "project.json"), text);
-    const model = JSON.parse(text) as { modules: { classpath: { compile: string[]; runtime: string[] } }[] };
-    for (const entry of model.modules.flatMap((m) => [...m.classpath.compile, ...m.classpath.runtime])) {
+  const load = (name: string) => JSON.parse(readFileSync(path.join(source, "models", `${name}.json`), "utf8").replaceAll("${ROOT}", root));
+  const first = load("root");
+  const projects = [first, ...(first.members ?? []).map((member: string) => load(path.basename(member)))];
+  const file = syncModelFile(root);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ format: first.format, version: first.version, projects }));
+  for (const model of projects) {
+    for (const entry of model.modules.flatMap((m: { classpath: { compile: string[]; runtime: string[] } }) => [...m.classpath.compile, ...m.classpath.runtime])) {
       if (entry.includes("/.dev/artifacts/")) continue;
       const tree = STORE_TREE.exec(entry);
       if (tree) {

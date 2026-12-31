@@ -1,15 +1,15 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { explodedAndroidLibrary } from "./android.js";
-import { OUTPUT_DIR } from "./elide.js";
+import { OUTPUT_DIR, type ElideCli, type RunOptions } from "./elide.js";
 import { decodeManifestValue, isObject, type Manifest, type SourceSetPlatform, type SourceSetType } from "./manifest.js";
 import { normalizePath } from "./sourceRoots.js";
 import { artifactProjectRoot, realpathOrSelf } from "./workspace.js";
 
 /**
- * The project model `elide install` writes to `<project root>/.dev/sync/project.json`: the project resolved once by
+ * The bundle `elide project export --resolved` returns: the project resolved once by
  * Elide, which the extension imports instead of deriving source sets, classpaths and module edges itself. The
  * contract is the runtime's `docs/project-sync.md`.
  */
@@ -76,9 +76,10 @@ export interface SyncedProjects {
 
 export type SyncedRead = { synced: SyncedProjects; problem?: undefined } | { synced?: undefined; problem: SyncModelProblem };
 
-/** The model file of the project at `projectRoot`, whether or not it exists. */
-export function syncModelFile(projectRoot: string): string {
-  return path.join(projectRoot, OUTPUT_DIR, "sync", "project.json");
+/** Editor-owned cache. Build flags affect the manifest but are not among the bundle's hashed inputs. */
+export function syncModelFile(projectRoot: string, flags: readonly string[] = []): string {
+  const suffix = flags.length ? `-${createHash("sha256").update(JSON.stringify(flags)).digest("hex")}` : "";
+  return path.join(projectRoot, OUTPUT_DIR, "vscode", `projects${suffix}.json`);
 }
 
 /** One sentence saying why the model cannot be used. */
@@ -86,7 +87,7 @@ export function describeSyncProblem(problem: SyncModelProblem): string {
   const { file } = problem;
   switch (problem.kind) {
     case "missing":
-      return `Elide wrote no project model (${file}).`;
+      return `Elide exported no project model (${file}).`;
     case "unreadable":
       return `The project model ${file} cannot be read: ${problem.detail}.`;
     case "unsupported":
@@ -102,14 +103,14 @@ export function describeSyncProblem(problem: SyncModelProblem): string {
   }
 }
 
-/** `elide install` left no project model the extension can use; `problem` says why. */
+/** The resolved export returned no project model the extension can use; `problem` says why. */
 export class ProjectModelError extends Error {
   constructor(
     readonly problem: SyncModelProblem,
     readonly projectRoot: string,
     readonly elideVersion: string,
   ) {
-    super(`${describeSyncProblem(problem)} Run 'elide install' in ${projectRoot} with an Elide that writes the project model (found ${elideVersion}).`);
+    super(`${describeSyncProblem(problem)} Sync again in ${projectRoot} with an Elide that supports 'project export --resolved' (found ${elideVersion}).`);
     this.name = "ProjectModelError";
   }
 }
@@ -204,48 +205,8 @@ function decodeModel(raw: Record<string, unknown>): SyncModel {
   return { elide, name, root, ...(workspace ? { workspace } : {}), ...(members ? { members } : {}), inputs, manifest, modules };
 }
 
-/**
- * The model of the project at `projectRoot`, or the first reason it cannot be used, checked in this order: no model,
- * an unreadable one, another format or version, one copied from another checkout, inputs or classpath entries that
- * changed since it was written, and another Elide than `elideVersion` having written it.
- *
- * A copied model is refused before any other path in it is read: every one of them names the original checkout. A
- * missing workspace build output or exploded Android library is not stale: a build makes it, not an install.
- */
-export async function readSyncModel(
-  projectRoot: string,
-  elideVersion: string,
-): Promise<{ model: SyncModel; problem?: undefined } | { model?: undefined; problem: SyncModelProblem }> {
-  const file = syncModelFile(projectRoot);
-  let content: string;
-  try {
-    content = await readFile(file, "utf8");
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return { problem: { kind: "missing", file } };
-    return { problem: { kind: "unreadable", file, detail: e instanceof Error ? e.message : String(e) } };
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(content);
-  } catch (e) {
-    return { problem: { kind: "unreadable", file, detail: e instanceof Error ? e.message : String(e) } };
-  }
-  if (!isObject(raw)) return { problem: { kind: "unreadable", file, detail: "not a JSON object" } };
-  if (raw.format !== PROJECT_SYNC_FORMAT || raw.version !== PROJECT_SYNC_VERSION) {
-    return { problem: { kind: "unsupported", file, format: String(raw.format), version: String(raw.version) } };
-  }
-  let model: SyncModel;
-  try {
-    model = decodeModel(raw);
-  } catch (e) {
-    if (!(e instanceof InvalidField)) throw e;
-    return { problem: { kind: "unreadable", file, detail: e.message } };
-  }
-  if (normalizePath(realpathOrSelf(model.root)) !== normalizePath(realpathOrSelf(projectRoot))) {
-    return { problem: { kind: "foreign", file, root: model.root } };
-  }
-
+/** Workspace outputs and unpacked Android libraries are built separately, not resolved dependencies. */
+async function freshness(model: SyncModel, file: string, elideVersion: string): Promise<SyncModelProblem | undefined> {
   const changed: string[] = [];
   const missing: string[] = [];
   for (const input of model.inputs) {
@@ -262,37 +223,89 @@ export async function readSyncModel(
   for (const entry of entries) {
     if (!existsSync(entry) && artifactProjectRoot(entry) === undefined && explodedAndroidLibrary(entry) === undefined) missing.push(entry);
   }
-  if (changed.length > 0 || missing.length > 0) return { problem: { kind: "stale", file, changed, missing } };
+  if (changed.length > 0 || missing.length > 0) return { kind: "stale", file, changed, missing };
 
-  if (model.elide !== elideVersion) return { problem: { kind: "version", file, wrote: model.elide, current: elideVersion } };
-  return { model };
+  if (model.elide !== elideVersion) return { kind: "version", file, wrote: model.elide, current: elideVersion };
 }
 
-/**
- * The models of the project at `projectRoot` and of the members it declares, or the first reason one of them cannot
- * be used. A member without a model is listed without one: Elide writes none for a project without JVM work. A
- * member opened on its own is read alone.
- */
-export async function readSyncedProjects(projectRoot: string, elideVersion: string): Promise<SyncedRead> {
-  const read = await readSyncModel(projectRoot, elideVersion);
-  if (read.problem) return { problem: read.problem };
-  const root = read.model;
-  if (root.workspace?.member !== undefined || root.members === undefined) return { synced: { root, members: [] } };
-  const rootReal = normalizePath(realpathOrSelf(root.root));
-  const members: SyncedProjects["members"] = [];
-  for (const member of new Set(root.members)) {
-    const memberRead = await readSyncModel(member, elideVersion);
-    if (memberRead.problem?.kind === "missing") {
-      members.push({ root: member });
-      continue;
-    }
-    if (memberRead.problem) return { problem: memberRead.problem };
-    const model = memberRead.model;
-    const workspace = model.workspace;
-    if (workspace?.member === undefined || normalizePath(realpathOrSelf(workspace.root)) !== rootReal) {
-      return { problem: { kind: "foreign", file: syncModelFile(member), root: workspace?.root ?? model.root } };
-    }
-    members.push({ root: member, model });
+async function decodeBundle(content: string, file: string, projectRoot: string, elideVersion: string): Promise<SyncedRead> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(content);
+  } catch (e) {
+    return { problem: { kind: "unreadable", file, detail: e instanceof Error ? e.message : String(e) } };
   }
-  return { synced: { root, members } };
+  if (!isObject(raw)) return { problem: { kind: "unreadable", file, detail: "not a JSON object" } };
+  if (raw.format !== PROJECT_SYNC_FORMAT || raw.version !== PROJECT_SYNC_VERSION) {
+    return { problem: { kind: "unsupported", file, format: String(raw.format), version: String(raw.version) } };
+  }
+  if (!Array.isArray(raw.projects)) return { problem: { kind: "unreadable", file, detail: "projects" } };
+  const models: SyncModel[] = [];
+  for (const [index, project] of raw.projects.entries()) {
+    if (!isObject(project)) return { problem: { kind: "unreadable", file, detail: `projects[${index}]` } };
+    if (project.format !== PROJECT_SYNC_FORMAT || project.version !== PROJECT_SYNC_VERSION) {
+      return { problem: { kind: "unsupported", file, format: String(project.format), version: String(project.version) } };
+    }
+    try {
+      models.push(decodeModel(project));
+    } catch (e) {
+      if (!(e instanceof InvalidField)) throw e;
+      return { problem: { kind: "unreadable", file, detail: `projects[${index}].${e.message}` } };
+    }
+  }
+  const root = models[0];
+  if (!root) return { problem: { kind: "missing", file } };
+  const rootReal = normalizePath(realpathOrSelf(projectRoot));
+  if (normalizePath(root.root) !== rootReal) return { problem: { kind: "foreign", file, root: root.root } };
+
+  // Validate ownership before reading any input or classpath from a copied bundle.
+  const declared = new Set(root.workspace?.member === undefined ? root.members : []);
+  const members = new Map<string, SyncModel>();
+  for (let i = 1; i < models.length; i++) {
+    const model = models[i]!;
+    if (!declared.has(model.root) || model.workspace?.member === undefined || normalizePath(model.workspace.root) !== rootReal) {
+      return { problem: { kind: "foreign", file, root: model.workspace?.root ?? model.root } };
+    }
+    if (members.has(model.root)) return { problem: { kind: "unreadable", file, detail: `duplicate project ${model.root}` } };
+    members.set(model.root, model);
+  }
+  for (const model of models) {
+    const problem = await freshness(model, file, elideVersion);
+    if (problem) return { problem };
+  }
+  return { synced: { root, members: Array.from(declared, (root) => ({ root, model: members.get(root) })) } };
+}
+
+export async function readSyncedProjects(projectRoot: string, elideVersion: string, flags?: readonly string[]): Promise<SyncedRead> {
+  const file = syncModelFile(projectRoot, flags);
+  let content: string;
+  try {
+    content = await readFile(file, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { problem: { kind: "missing", file } };
+    return { problem: { kind: "unreadable", file, detail: e instanceof Error ? e.message : String(e) } };
+  }
+  return decodeBundle(content, file, projectRoot, elideVersion);
+}
+
+/** Publish only validated output, atomically. An empty export has no inputs to validate on a later sync. */
+export async function exportSyncedProjects(cli: ElideCli, elideVersion: string, run: RunOptions): Promise<SyncedRead> {
+  const file = syncModelFile(cli.projectRoot, cli.flags);
+  const content = await cli.resolvedProjects(run);
+  const read = await decodeBundle(content, file, cli.projectRoot, elideVersion);
+  if (read.problem) {
+    if (read.problem.kind === "missing") await rm(file, { force: true });
+    return read;
+  }
+  await mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${randomUUID()}`;
+  try {
+    await writeFile(temp, content, { signal: run.signal });
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+  return read;
 }
