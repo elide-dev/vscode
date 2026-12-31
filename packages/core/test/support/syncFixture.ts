@@ -1,6 +1,15 @@
 // The project model fixtures are the runtime's `packages/base/test-resources/fixtures/project-sync`, copied
 // byte-identically: authored from the producer source (`ProjectSyncModel.kt`), not captured from `elide install`.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -14,7 +23,7 @@ const FIXTURES = path.join(import.meta.dir, "..", "fixtures", "project-sync");
 export function materializeSyncFixture(name: "workspace" | "android"): { root: string; dispose(): void } {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), `elide-sync-${name}-`)));
   const source = path.join(FIXTURES, name);
-  cpSync(source, root, { recursive: true, filter: (file) => path.relative(source, file) !== "models" });
+  copyTree(source, root, "models");
   for (const file of readdirSync(path.join(source, "models"))) {
     const text = readFileSync(path.join(source, "models", file), "utf8").replaceAll("${ROOT}", root);
     const project = file === "root.json" ? root : path.join(root, path.basename(file, ".json"));
@@ -32,4 +41,15 @@ export function materializeSyncFixture(name: "workspace" | "android"): { root: s
     }
   }
   return { root, dispose: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** Copies `from` into `to` as new regular files: Bazel's output-tree copies are read-only and `cpSync` keeps modes. */
+function copyTree(from: string, to: string, skip?: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (entry.name === skip) continue;
+    const source = path.join(from, entry.name);
+    if (statSync(source).isDirectory()) copyTree(source, path.join(to, entry.name));
+    else writeFileSync(path.join(to, entry.name), readFileSync(source));
+  }
 }
