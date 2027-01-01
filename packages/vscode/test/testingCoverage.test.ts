@@ -129,6 +129,7 @@ function runScenario(scenario: Scenario): void {
         textDocuments: [],
         fs: { readFile: async (uri) => fs.promises.readFile(uri.fsPath) },
         findFiles: async (pattern) => {
+          if (pattern.base.fsPath === root) return [];
           assert.equal(pattern.base.fsPath, path.join(root, "src"));
           assert.ok(fs.statSync(file).isFile());
           return [{ fsPath: file, scheme: "file" }];

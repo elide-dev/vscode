@@ -12,13 +12,39 @@ export interface TapDiagnostics {
   detail: string[];
 }
 
+/** Version 1 of the optional ELIDE_TEST_METADATA result identity. */
+export interface TapMetadata {
+  number: number;
+  start: number;
+  engine: string;
+  file?: string;
+  name: string;
+  containers: string[];
+  filtered: boolean;
+  status: string;
+}
+
+const METADATA = "# elide-test: ";
+
+function metadataOf(line: string): TapMetadata | undefined {
+  try {
+    const m = JSON.parse(line.slice(METADATA.length));
+    if (m?.version === 1 && Number.isSafeInteger(m.number) && Number.isSafeInteger(m.start) &&
+      typeof m.engine === "string" && typeof m.name === "string" && typeof m.status === "string" &&
+      (m.file === undefined || typeof m.file === "string") && typeof m.filtered === "boolean" &&
+      Array.isArray(m.containers) && m.containers.every((s: unknown) => typeof s === "string")) return m;
+  } catch {
+    // A damaged optional comment must not swallow the TAP point that follows.
+  }
+  return undefined;
+}
+
 /** One event decoded from the TAP 13 stream `elide test --reporter=tap` writes on stdout. */
 export type TapEvent =
   | { kind: "version"; version: number }
   | { kind: "plan"; count: number }
   /**
-   * A test began. Start numbers are a sequence of their own, in start order, and tag the test's output lines; the
-   * label, not the number, is what joins a start to its result.
+   * Start numbers tag output lines. Join results by metadata.start, not by the TAP point number.
    */
   | { kind: "start"; n: number; label: string }
   /** One line a test wrote: `# out <n>: <text>`, or `# out: <text>` for output no test owns. */
@@ -30,6 +56,7 @@ export type TapEvent =
       ok: boolean;
       directive?: TapDirective;
       diagnostics?: TapDiagnostics;
+      metadata?: TapMetadata;
     }
   /** A line that is not part of the protocol: build progress, or another tool writing to the same stream. */
   | { kind: "other"; line: string };
@@ -93,6 +120,7 @@ interface PendingResult {
   label: string;
   ok: boolean;
   directive: TapDirective | undefined;
+  metadata?: TapMetadata;
   inBlock: boolean;
   inDetail: boolean;
   message: string | undefined;
@@ -109,6 +137,7 @@ interface PendingResult {
  */
 export class TapParser {
   private pending: PendingResult | undefined;
+  private metadata: TapMetadata | undefined;
 
   constructor(private readonly emit: (event: TapEvent) => void) {}
 
@@ -133,6 +162,7 @@ export class TapParser {
       n: pending.n,
       label: pending.label,
       ok: pending.ok,
+      ...(pending.metadata ? { metadata: pending.metadata } : {}),
       ...(pending.directive ? { directive: pending.directive } : {}),
       ...(hasDiagnostics
         ? {
@@ -192,6 +222,12 @@ export class TapParser {
   }
 
   private dispatch(line: string): void {
+    const metadata = this.metadata;
+    this.metadata = undefined;
+    if (line.startsWith(METADATA)) {
+      this.metadata = metadataOf(line);
+      return;
+    }
     const version = VERSION.exec(line);
     if (version) return this.emit({ kind: "version", version: Number(version[1]) });
 
@@ -201,6 +237,7 @@ export class TapParser {
     const point = POINT.exec(line);
     if (point) {
       this.pending = this.pendingResult(point[1] === "not ok", point[2], point[3] ?? "");
+      if (metadata && metadata.number === this.pending.n) this.pending.metadata = metadata;
       return;
     }
 

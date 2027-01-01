@@ -10,6 +10,20 @@ function decode(lines: readonly string[], { flush = true }: { flush?: boolean } 
 }
 
 describe("TapParser", () => {
+  test("duplicate labels join to their own file and start even when the second test finishes first", () => {
+    const point = (number: number, start: number, file: string) => "# elide-test: " + JSON.stringify({
+      version: 1, number, start, file, engine: "js", name: "same", containers: [], status: "pass", filtered: false,
+    });
+    const results = decode([
+      "# start 1: same", "# start 2: same",
+      point(1, 2, "b.ts"), "ok 1 - same", point(2, 1, "a.ts"), "ok 2 - same",
+      point(5, 3, "wrong.ts"), "ok 3 - same", "# elide-test: {", "ok 4 - same",
+    ]).filter(e => e.kind === "result");
+    expect(results.map(r => [r.metadata?.file, r.metadata?.start])).toEqual([
+      ["b.ts", 2], ["a.ts", 1], [undefined, undefined], [undefined, undefined],
+    ]);
+  });
+
   test("decodes a passing run as it streams", () => {
     expect(
       decode([
