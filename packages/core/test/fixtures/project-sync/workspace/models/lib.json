@@ -1,0 +1,182 @@
+{
+  "format": "elide.project.sync",
+  "version": 1,
+  "elide": "1.7.0",
+  "name": "lib",
+  "root": "${ROOT}/lib",
+  "workspace": {
+    "root": "${ROOT}",
+    "member": "lib"
+  },
+  "inputs": [
+    {
+      "path": "${ROOT}/elide.pkl",
+      "sha256": "5224cfada331c3b621e376535f201fef543c46e585e0503ae8efba8cd1989f87"
+    },
+    {
+      "path": "${ROOT}/lib/elide.pkl",
+      "sha256": "caf1918c5f0b5bbf10f5c68ccfd80e33dd067b3bcf46c05849161ff6750f81f2"
+    },
+    {
+      "path": "${ROOT}/versions.pkl",
+      "sha256": "7efe10eeb059362e824b95dde79fca379515631d78cc662bd526588d00bc93d5"
+    }
+  ],
+  "manifest": {
+    "name": "lib",
+    "dependencies": [
+      {
+        "@type": "elide.dependencies.DependencyEntry.OfString",
+        "value": "maven:com.google.guava:guava"
+      }
+    ],
+    "sources": {
+      "main": {
+        "@type": "elide.sources.SourceSetSpec",
+        "paths": ["src/main/java/**/*.java", "src/main/kotlin/**/*.kt"]
+      },
+      "test": {
+        "@type": "elide.sources.SourceSetSpec",
+        "paths": ["src/test/kotlin/**/*.kt"]
+      }
+    },
+    "artifacts": {
+      "lib": {
+        "@type": "elide.jvm.Jar",
+        "sources": ["main"]
+      }
+    }
+  },
+  "modules": [
+    {
+      "name": "lib.main",
+      "sourceSet": "main",
+      "type": "source",
+      "test": false,
+      "platform": "jvm",
+      "languages": ["java", "kotlin"],
+      "paths": ["src/main/java/**/*.java", "src/main/kotlin/**/*.kt"],
+      "resources": ["src/main/resources"],
+      "sourceRoots": [
+        "${ROOT}/lib/src/main/java",
+        "${ROOT}/lib/src/main/kotlin"
+      ],
+      "resourceRoots": ["${ROOT}/lib/src/main/resources"],
+      "dependsOn": [],
+      "moduleDependencies": [],
+      "classpath": {
+        "compile": [
+          "${ROOT}/.dev/dependencies/m2/com/google/errorprone/error_prone_annotations/2.36.0/error_prone_annotations-2.36.0.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/failureaccess/1.0.3/failureaccess-1.0.3.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/j2objc/j2objc-annotations/3.0.0/j2objc-annotations-3.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/elide/elide-api/1.0.0/elide-api-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/zacsweers/metro/runtime-jvm/1.6.1/runtime-jvm-1.6.1.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-reflect/2.5.0/kotlin-reflect-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/atomicfu-jvm/0.33.0/atomicfu-jvm-0.33.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.11.0/kotlinx-coroutines-core-jvm-1.11.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.13.0/kotlinx-serialization-core-jvm-1.13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.13.0/kotlinx-serialization-json-jvm-1.13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
+        ],
+        "runtime": [
+          "${ROOT}/.dev/dependencies/m2/com/google/errorprone/error_prone_annotations/2.36.0/error_prone_annotations-2.36.0.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/failureaccess/1.0.3/failureaccess-1.0.3.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/j2objc/j2objc-annotations/3.0.0/j2objc-annotations-3.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/elide/elide-api/1.0.0/elide-api-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/zacsweers/metro/runtime-jvm/1.6.1/runtime-jvm-1.6.1.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-reflect/2.5.0/kotlin-reflect-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/atomicfu-jvm/0.33.0/atomicfu-jvm-0.33.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.11.0/kotlinx-coroutines-core-jvm-1.11.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.13.0/kotlinx-serialization-core-jvm-1.13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.13.0/kotlinx-serialization-json-jvm-1.13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
+        ]
+      }
+    },
+    {
+      "name": "lib.test",
+      "sourceSet": "test",
+      "type": "test",
+      "test": true,
+      "platform": "jvm",
+      "languages": ["kotlin"],
+      "paths": ["src/test/kotlin/**/*.kt"],
+      "resources": [],
+      "sourceRoots": ["${ROOT}/lib/src/test/kotlin"],
+      "resourceRoots": [],
+      "dependsOn": ["main"],
+      "moduleDependencies": [
+        {
+          "project": "${ROOT}/lib",
+          "sourceSet": "main",
+          "scope": "test"
+        }
+      ],
+      "classpath": {
+        "compile": [
+          "${ROOT}/.dev/dependencies/m2/com/google/errorprone/error_prone_annotations/2.36.0/error_prone_annotations-2.36.0.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/failureaccess/1.0.3/failureaccess-1.0.3.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/j2objc/j2objc-annotations/3.0.0/j2objc-annotations-3.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/elide/elide-api/1.0.0/elide-api-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/zacsweers/metro/runtime-jvm/1.6.1/runtime-jvm-1.6.1.jar",
+          "${ROOT}/.dev/dependencies/m2/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-reflect/2.5.0/kotlin-reflect-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-test-junit5/2.5.0/kotlin-test-junit5-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-test/2.5.0/kotlin-test-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/atomicfu-jvm/0.33.0/atomicfu-jvm-0.33.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.11.0/kotlinx-coroutines-core-jvm-1.11.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-test-jvm/1.11.0/kotlinx-coroutines-test-jvm-1.11.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.13.0/kotlinx-serialization-core-jvm-1.13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.13.0/kotlinx-serialization-json-jvm-1.13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar"
+        ],
+        "runtime": [
+          "${ROOT}/.dev/dependencies/m2/com/google/errorprone/error_prone_annotations/2.36.0/error_prone_annotations-2.36.0.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/failureaccess/1.0.3/failureaccess-1.0.3.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+          "${ROOT}/.dev/dependencies/m2/com/google/j2objc/j2objc-annotations/3.0.0/j2objc-annotations-3.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/elide/elide-api/1.0.0/elide-api-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/dev/zacsweers/metro/runtime-jvm/1.6.1/runtime-jvm-1.6.1.jar",
+          "${ROOT}/.dev/dependencies/m2/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-reflect/2.5.0/kotlin-reflect-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-test-junit5/2.5.0/kotlin-test-junit5-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlin/kotlin-test/2.5.0/kotlin-test-2.5.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/atomicfu-jvm/0.33.0/atomicfu-jvm-0.33.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.11.0/kotlinx-coroutines-core-jvm-1.11.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-coroutines-test-jvm/1.11.0/kotlinx-coroutines-test-jvm-1.11.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.13.0/kotlinx-serialization-core-jvm-1.13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.13.0/kotlinx-serialization-json-jvm-1.13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-console/6.1.3/junit-platform-console-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-launcher/6.1.3/junit-platform-launcher-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/junit/platform/junit-platform-reporting/6.1.3/junit-platform-reporting-6.1.3.jar",
+          "${ROOT}/.dev/dependencies/m2/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar"
+        ]
+      }
+    }
+  ]
+}

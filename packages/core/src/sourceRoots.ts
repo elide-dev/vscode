@@ -1,65 +1,4 @@
-import type { Dirent } from "node:fs";
-import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { ManifestParseError } from "./errors.js";
-import type { SourceSet } from "./manifest.js";
-
-/** Read the CLI's resolved source sets once for every project in its workspace, without re-inferring conventions. */
-export function decodeWorkspaceSources(json: string): Map<string, Record<string, SourceSet>> {
-  const object = (value: unknown): value is Record<string, unknown> =>
-    typeof value === "object" && value !== null && !Array.isArray(value);
-  const fail = (): never => { throw new ManifestParseError("invalid resolved source sets in project export --format=intellij"); };
-  let raw: unknown;
-  try { raw = JSON.parse(json); } catch { return fail(); }
-  if (!object(raw) || raw.format !== "elide.intellij.workspace" || raw.version !== 1 ||
-      typeof raw.root !== "string" || !path.isAbsolute(raw.root) || !Array.isArray(raw.projects) || !Array.isArray(raw.modules)) return fail();
-  const workspaceRoot = raw.root;
-  const projects = new Map<string, { root: string; sources: Record<string, SourceSet> }>();
-  const result = new Map<string, Record<string, SourceSet>>();
-  for (const project of raw.projects) {
-    if (!object(project) || typeof project.name !== "string" || typeof project.path !== "string" || projects.has(project.name)) return fail();
-    const root = normalizePath(path.resolve(workspaceRoot, project.path));
-    const sources: Record<string, SourceSet> = Object.create(null);
-    projects.set(project.name, { root, sources });
-    result.set(root, sources);
-  }
-  const modules = new Map<string, { project: string; sourceSet: string }>();
-  for (const module of raw.modules) {
-    if (!object(module) || typeof module.name !== "string" || typeof module.project !== "string" || typeof module.sourceSet !== "string") return fail();
-    if (modules.has(module.name)) return fail();
-    modules.set(module.name, { project: module.project, sourceSet: module.sourceSet });
-  }
-  for (const module of raw.modules) {
-    if (!object(module) || typeof module.project !== "string" || typeof module.sourceSet !== "string" ||
-        (module.type !== "source" && module.type !== "test" && module.type !== "example") ||
-        !Array.isArray(module.sourceRoots) || !Array.isArray(module.resourceRoots) || !Array.isArray(module.moduleDependencies)) return fail();
-    const project = projects.get(module.project);
-    if (!project || module.sourceSet in project.sources) return fail();
-    const relative = (value: string): string => normalizePath(path.relative(project.root, path.resolve(workspaceRoot, value))) || ".";
-    const paths = module.sourceRoots.map((root: unknown) => {
-      if (!object(root) || typeof root.path !== "string") return fail();
-      return relative(root.path);
-    });
-    const resources: Record<string, string> = Object.create(null);
-    for (const root of module.resourceRoots) {
-      if (!object(root) || typeof root.path !== "string") return fail();
-      const from = relative(root.path);
-      resources[from] = from;
-    }
-    const dependsOn: string[] = [];
-    for (const dependency of module.moduleDependencies) {
-      if (!object(dependency) || typeof dependency.module !== "string") return fail();
-      const target = modules.get(dependency.module);
-      if (!target) return fail();
-      // Sibling artifact edges are already handled by the project model's classpath wiring.
-      if (target.project === module.project) dependsOn.push(target.sourceSet);
-    }
-    project.sources[module.sourceSet] = { type: module.type, paths, resources, dependsOn };
-  }
-  return result;
-}
-
-const DRIVE_LETTER = /^[A-Za-z]:\//;
 
 /** Normalized paths only: forward slashes, no trailing separator. */
 export function isPathUnder(candidate: string, other: string): boolean {
@@ -73,24 +12,6 @@ export function normalizePath(p: string): string {
   return forward.length > 1 ? forward.replace(/\/+$/, "") : forward;
 }
 
-/** Longest directory prefix of a glob pattern that contains no wildcard. */
-export function staticPrefix(pattern: string): string {
-  const normalized = normalizePath(pattern);
-  const wildcard = normalized.search(/[*?[{]/);
-  if (wildcard === -1) return normalized;
-  const prefix = normalized.slice(0, wildcard);
-  const lastSlash = prefix.lastIndexOf("/");
-  return lastSlash > 0 ? prefix.slice(0, lastSlash) : "/";
-}
-
-/** Resolve a pattern against the project root unless it is already absolute (POSIX, drive letter, or UNC). */
-export function absolutePattern(pattern: string, projectRoot: string): string {
-  const normalized = normalizePath(pattern);
-  if (normalized.startsWith("/") || DRIVE_LETTER.test(normalized)) return normalized;
-  const root = normalizePath(path.resolve(projectRoot));
-  return `${root}/${normalized.replace(/^\.\//, "")}`;
-}
-
 function contentRootFor(sourceFolder: string, projectRoot: string): string {
   if (sourceFolder === projectRoot || !isPathUnder(sourceFolder, projectRoot)) return sourceFolder;
   const slash = sourceFolder.lastIndexOf("/");
@@ -102,21 +23,21 @@ function contentRootFor(sourceFolder: string, projectRoot: string): string {
 }
 
 /**
- * Group source-set glob patterns into non-nesting content roots.
+ * Group source folders (absolute) into non-nesting content roots.
  *
- * Returns content root → source folders (static prefixes of the patterns) it contains. Content roots never nest: a
- * folder covered by another candidate root is merged into it; the project root bounds the search.
+ * Returns content root → source folders it contains. Content roots never nest: a folder covered by another candidate
+ * root is merged into it; the project root bounds the search.
  */
-export function collectContentRoots(projectRoot: string, patterns: readonly string[]): Map<string, string[]> {
+export function groupContentRoots(projectRoot: string, sourceFolders: readonly string[]): Map<string, string[]> {
   const result = new Map<string, string[]>();
-  if (patterns.length === 0) return result;
+  if (sourceFolders.length === 0) return result;
 
   const root = normalizePath(path.resolve(projectRoot));
-  const sourceFolders = [...new Set(patterns.map((p) => staticPrefix(absolutePattern(p, projectRoot))))];
-  const candidates = [...new Set(sourceFolders.map((f) => contentRootFor(f, root)))];
+  const folders = [...new Set(sourceFolders.map(normalizePath))];
+  const candidates = [...new Set(folders.map((f) => contentRootFor(f, root)))];
   const contentRoots = candidates.filter((c) => candidates.every((o) => o === c || !isPathUnder(c, o)));
 
-  for (const folder of sourceFolders) {
+  for (const folder of folders) {
     let owner: string | undefined;
     for (const cr of contentRoots) {
       if (isPathUnder(folder, cr) && (owner === undefined || cr.length > owner.length)) owner = cr;
@@ -193,35 +114,4 @@ export function sourceSelection(project: string, pattern: string): SourceSelecti
   if (group) throw new Error(`Unclosed group in source selector: ${pattern}`);
   const matcher = new RegExp(`${expression}$`);
   return { root, matches: (file) => matcher.test(path.relative(project, file).split(path.sep).join("/")) };
-}
-
-/** Extensions of the sources Elide compiles with kotlinc: Kotlin, script or otherwise. */
-const KOTLIN_SOURCE = /\.kts?$/;
-
-/**
- * Whether the files `patterns` select under `project` include a Kotlin source — what gives a source set a Kotlin
- * compilation in Elide, which otherwise compiles it with javac alone. Stops at the first one; symlinked directories
- * are not followed.
- */
-export async function selectsKotlinSources(project: string, patterns: readonly string[]): Promise<boolean> {
-  for (const pattern of patterns) {
-    const selection = sourceSelection(project, pattern);
-    const pending = [selection.root];
-    for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
-      let entries: Dirent[];
-      try {
-        entries = await readdir(dir, { withFileTypes: true });
-      } catch (e) {
-        // A literal selector may name a single file.
-        if (dir === selection.root && (e as NodeJS.ErrnoException).code === "ENOTDIR" && KOTLIN_SOURCE.test(dir)) return true;
-        continue;
-      }
-      for (const entry of entries) {
-        const file = path.join(dir, entry.name);
-        if (entry.isDirectory()) pending.push(file);
-        else if (KOTLIN_SOURCE.test(entry.name) && selection.matches(file)) return true;
-      }
-    }
-  }
-  return false;
 }

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 describe("Sync lifecycle", () => {
   for (const [name, scenario] of [
-    ["an install failure fails the sync; only rejected classifier flags are retried without them", "install-failure"],
+    ["a resolved export failure fails the sync without fallback", "export-failure"],
     ["a member's manifest that failed its root's sync makes the root stale once fixed", "member-manifest"],
     ["the manifests Add Workspace Member writes are not taken for edits; a later edit is", "own-writes"],
     ["the status shows the worst state of all folders, whichever sync finished last", "status"],

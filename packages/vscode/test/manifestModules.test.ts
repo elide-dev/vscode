@@ -78,6 +78,28 @@ describe("projectModules", () => {
     expect(modules.get(at("ui"))).toEqual([at("versions.pkl")]);
     expect((await projectModules([root])).get(at(""))).toEqual([]);
   });
+
+  test("model inputs replace the text scan", async () => {
+    // No file exists: the inputs are what the model was resolved from, and nothing is read.
+    const at = (name: string) => path.join("/nowhere", name);
+    const root = { root: at(""), manifestPath: at("elide.pkl"), inputs: [at("elide.pkl"), at("versions.pkl"), at(".dev/x.pkl")] };
+    const member = { root: at("ui"), manifestPath: at("ui/elide.pkl"), workspaceRoot: at(""), inputs: [at("ui/elide.pkl"), at("ui/deps.pkl"), at("versions.pkl")] };
+    const modules = await projectModules([root, member]);
+    expect(modules.get(at(""))).toEqual([at("versions.pkl"), at("ui/deps.pkl")]);
+    expect(modules.get(at("ui"))).toEqual([at("ui/deps.pkl"), at("versions.pkl")]);
+  });
+
+  test("a member without inputs falls back to the scan for the whole group", async () => {
+    const at = checkout({
+      "elide.pkl": `amends "elide:project.pkl"\nimport "root.pkl"\n`,
+      "root.pkl": `x = 1\n`,
+      "ui/elide.pkl": `amends "elide:project.pkl"\nimport "../versions.pkl"\n`,
+      "versions.pkl": `x = 1\n`,
+    });
+    const root = { root: at(""), manifestPath: at("elide.pkl"), inputs: [at("elide.pkl"), at("stale.pkl")] };
+    const member = { root: at("ui"), manifestPath: at("ui/elide.pkl"), workspaceRoot: at("") };
+    expect((await projectModules([root, member])).get(at(""))?.sort()).toEqual([at("root.pkl"), at("versions.pkl")].sort());
+  });
 });
 
 describe("moduleReaders", () => {

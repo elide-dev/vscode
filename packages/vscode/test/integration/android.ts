@@ -1,6 +1,6 @@
 /**
  * The `android` scenario (see runner.ts), on a clean copy of an Android application workspace: no `.dev`, so the
- * sync installs every dependency and the build compiles, dexes and packages the APK from scratch.
+ * sync resolves dependencies and the build compiles, dexes and packages the APK from scratch.
  *
  * Drives what a user does: the startup sync, watched live through the Activity view the way the status bar shows
  * it; **Create Android Signing Keystore**, then **Build** on the APK's row of the Android section; **Run** on the
@@ -93,9 +93,9 @@ export async function runAndroidScenario(): Promise<void> {
   log(`tasks seen running: ${[...runningTasks].slice(0, 12).join(" | ")}`);
   assert.ok(statuses.size > 0, "the sync reported what Elide was doing while it ran");
   assert.ok(runningTasks.size > 0, "build tasks showed in the Activity view while they ran");
-  const classpathCalls = descendants(sync).filter((node) => node.label.startsWith("elide classpath"));
-  assert.ok(classpathCalls.length > 0 && classpathCalls.every((node) => node.label.startsWith("elide classpath --json ")), `classpaths batched: ${classpathCalls.map((node) => node.label).join(", ")}`);
-  // The classpath queries find dependencies installed: their up-to-date checks stay as steps, with the reason.
+  const commands = descendants(sync).map((node) => node.label);
+  assert.ok(commands.some((label) => label.startsWith("elide project export --resolved")), "sync requested resolved classpaths");
+  assert.ok(!commands.some((label) => /^elide classpath\b/.test(label)), "no separate classpath queries");
   const skipped = descendants(sync).filter((node) => node.state === "skipped");
   log(`skipped tasks kept: ${skipped.length}, e.g. ${skipped.slice(0, 3).map((node) => `${node.label} (${node.detail}, ${Math.round(node.durationMs)} ms)`).join(" | ")}`);
   assert.ok(skipped.length > 0 && skipped.every((node) => node.detail), "skipped tasks stay in the Activity view with the reason");

@@ -206,43 +206,6 @@ export class ArtifactIndex {
   }
 }
 
-/**
- * Artifacts of `manifest` a dependency block can consume, keyed as they are declared: a JAR, or an Android library
- * archive, whose classes reach a classpath the same way. An APK is not one — nothing compiles against it.
- */
-function consumableArtifacts(manifest: Manifest): Record<string, JarArtifact | AndroidArtifact> {
-  const consumable: Record<string, JarArtifact | AndroidArtifact> = { ...manifest.jars };
-  for (const [key, target] of Object.entries(manifest.androidTargets)) if (target.kind === "aar") consumable[key] = target;
-  return consumable;
-}
-
-/**
- * The source sets of `manifest` backing the artifact a `project(…)` reference names, or `[]` when it resolves to
- * none the manifest declares. A reference naming no artifact resolves against a project declaring exactly one
- * consumable artifact, the way the CLI resolves it; one declaring several is a manifest error the CLI reports.
- */
-export function referencedSourceSets(manifest: Manifest, artifact: string | undefined): string[] {
-  const consumable = consumableArtifacts(manifest);
-  const declared = Object.values(consumable);
-  const target = artifact === undefined ? (declared.length === 1 ? declared[0] : undefined) : consumable[artifact];
-  return target ? packagedSourceSets(manifest, target) : [];
-}
-
-/**
- * The source sets of `manifest` backing the artifact a classpath entry named, or `[]` when the manifest declares no
- * such artifact. A JAR is published under its declared `name`, falling back to its key; an Android artifact stages
- * under its key outright. An entry that carries no name resolves the way an unnamed reference does.
- */
-export function sourceSetsForArtifactOutput(manifest: Manifest, output: ArtifactOutput | undefined): string[] {
-  if (output?.name === undefined) return referencedSourceSets(manifest, undefined);
-  if (output.staged) {
-    const target = manifest.androidTargets[output.name];
-    return target ? packagedSourceSets(manifest, target) : [];
-  }
-  const jar = Object.entries(manifest.jars).find(([key, j]) => (j.name ?? key) === output.name)?.[1];
-  return jar ? packagedSourceSets(manifest, jar) : [];
-}
-
 /** Source sets the artifact selects, matching Android's production-set fallback and JAR's main default. */
 export function packagedSourceSets(manifest: Manifest, artifact: JarArtifact | AndroidArtifact): string[] {
   const declared = artifact.sources.filter((s) => s in manifest.sources);
@@ -252,7 +215,8 @@ export function packagedSourceSets(manifest: Manifest, artifact: JarArtifact | A
     : [DEFAULT_SOURCE_SET];
 }
 
-function realpathOrSelf(p: string): string {
+/** `p` with every symlink resolved, or `p` itself when it does not exist. */
+export function realpathOrSelf(p: string): string {
   try {
     return realpathSync.native(p);
   } catch {

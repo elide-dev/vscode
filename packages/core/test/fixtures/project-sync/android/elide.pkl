@@ -1,0 +1,31 @@
+amends "elide:project.pkl"
+import "elide:android.pkl" as Android
+import "elide:sources.pkl" as Sources
+
+name = "notes"
+
+android {
+  namespace = "com.example.notes"
+  compileSdk = 36
+}
+
+sources {
+  ["main"] = new Sources.SourceSetSpec {
+    paths {
+      "src/main/kotlin/**/*.kt"
+    }
+  }
+  ["test"] = new Sources.SourceSetSpec {
+    paths {
+      "src/test/kotlin/**/*.kt"
+    }
+  }
+}
+
+dependencies {
+  "maven:androidx.core:core:1.16.0"
+}
+
+artifacts {
+  ["app"] = (Android.apk()) { release = false }
+}

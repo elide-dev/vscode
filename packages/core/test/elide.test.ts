@@ -145,7 +145,7 @@ describe("importedModules", () => {
     return { root, manifests: [path.join(root, "elide.pkl"), path.join(root, "packages/ui/elide.pkl")] };
   };
 
-  test("lists every local module read, transitively, and no non-file scheme", async () => {
+  test("lists every local module read, transitively, and no commented-out or non-file reference", async () => {
     const { root, manifests } = workspace();
     const found = await importedModules(manifests);
     expect(found.sort()).toEqual(["deps/compose.pkl", "gone.pkl", "versions.pkl"].map((name) => path.join(root, name)));

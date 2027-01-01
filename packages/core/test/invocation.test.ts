@@ -134,7 +134,7 @@ describe("elideInvocationOptionsFrom", () => {
 });
 
 describe("installClassifierOptions", () => {
-  test("pins the classifier set the way sync installs it, and yields to explicit install options", () => {
+  test("pins the classifier set for the install task, and yields to explicit install options", () => {
     expect(elideInvocationArgs("install", { flags: ["x"], options: installClassifierOptions(["sources"]) })).toEqual(["install", "-f", "x", "--slim", "--with=sources"]);
     expect(elideInvocationArgs("install", { options: installClassifierOptions([]) })).toEqual(["install", "--slim"]);
     const merged = mergeElideInvocationOptions({ options: installClassifierOptions(["sources", "docs"]) }, { options: { slim: false, with: [] } });

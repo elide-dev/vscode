@@ -10,6 +10,7 @@ import {
   InvalidElideHomeError,
   MANIFEST_NAME,
   ManifestParseError,
+  ProjectModelError,
   UnsupportedElideVersionError,
   WORKSPACE_JSON,
   buildProjectModels,
@@ -55,7 +56,7 @@ export interface ElideProject {
   /**
    * Root of the Elide workspace this project is a member of. Members are never discovered on their own: their
    * manifests are nested in the root's directory, and they are tracked once a sync of the root has read its member
-   * list. They are synced, installed and invalidated as part of that root.
+   * list. They are synced and invalidated as part of that root.
    */
   workspaceRoot?: string;
   /**
@@ -73,6 +74,8 @@ interface FolderState {
   stale: boolean;
   /** How often the folder was marked stale; a sync clears `stale` only if no mark arrived while it ran. */
   staleMarks: number;
+  /** `staleMarks` when the last successful sync started: a sync after a later mark requests a fresh export. */
+  exportedMarks: number;
   syncing?: AbortController;
   /** Re-run requested while a sync was in flight. */
   rerun: boolean;
@@ -492,7 +495,7 @@ export class ElideWorkspace implements vscode.Disposable {
   async refreshModules(): Promise<void> {
     const generation = ++this.modulesGeneration;
     const projects = this.projects;
-    const modules = await projectModules(projects);
+    const modules = await projectModules(projects.map((p) => ({ root: p.root, manifestPath: p.manifestPath, workspaceRoot: p.workspaceRoot, inputs: p.model?.inputs })));
     if (generation !== this.modulesGeneration) return;
     for (const project of projects) project.modules = modules.get(project.root);
     this.modulesChanged.fire();
@@ -662,12 +665,14 @@ export class ElideWorkspace implements vscode.Disposable {
     const notification = this.notifyProgress(folder, sync, cancel);
 
     try {
-      await this.runSync(state, sync, controller.signal);
+      // A build moved the trees the model's classpaths point into; request a new export.
+      await this.runSync(state, sync, controller.signal, state.exportedMarks !== marks || reason === "outputs");
       sync.end("succeeded");
       this.ui.log(`sync ${folder.name} finished in ${formatDuration(sync.durationMs)}`);
       for (const row of timelineBreakdown(sync)) this.ui.log(`  ${row}`);
       // An edit made while the sync ran may have come after the sync read the file: it still needs a sync.
       state.stale = state.staleMarks !== marks;
+      state.exportedMarks = marks;
       state.lastError = undefined;
       state.elideMissing = false;
       state.trees = treeWatchSet([...state.projects.keys()]);
@@ -699,7 +704,7 @@ export class ElideWorkspace implements vscode.Disposable {
 
   /**
    * A notification naming the step in progress, with Cancel, for a sync still running after a moment: VS Code keeps
-   * window progress to a spinner, and a sync that installs dependencies or builds can take minutes.
+   * window progress to a spinner, and a sync that resolves dependencies or builds can take minutes.
    */
   private notifyProgress(folder: vscode.WorkspaceFolder, sync: TimelineNode, cancel: () => void): vscode.Disposable {
     if (!readConfig(folder).syncNotification) return new vscode.Disposable(() => {});
@@ -732,14 +737,14 @@ export class ElideWorkspace implements vscode.Disposable {
    * Resolve the folder's projects as steps of `sync`: every step the model builder reports, every CLI process it
    * starts, and the build tasks those report, each timed; the Elide output channel gets the same narrative.
    */
-  private async runSync(state: FolderState, sync: TimelineNode, signal: AbortSignal): Promise<void> {
+  private async runSync(state: FolderState, sync: TimelineNode, signal: AbortSignal, changed: boolean): Promise<void> {
     const folderPath = state.folder.uri.fsPath;
     const config = readConfig(state.folder);
     const dist = resolveElideDistribution({ explicitHome: config.home });
     this.ui.log(`elide: ${dist.bin}`);
 
     const models: ProjectModel[] = [];
-    const classifiers = [...config.installClassifiers].sort();
+    const installWith = [...config.installClassifiers].sort();
     const roots = [...state.projects.values()].filter((p) => !p.workspaceRoot);
     for (const project of roots) {
       const rel = path.relative(folderPath, project.root) || ".";
@@ -775,20 +780,8 @@ export class ElideWorkspace implements vscode.Disposable {
         const { version } = await cli.capabilities({ onCommand, signal });
         this.ui.log(`  [${rel}] elide ${version}`);
         if (!isSupportedElideVersion(version)) throw new UnsupportedElideVersionError(version);
-        begin("Reading the project manifest");
-        const manifest = await cli.manifest({ onCommand, signal });
         const options: BuildModelOptions = { onCommand, onProject, signal, onProgress: begin, jdk: { override: config.jdkHome } };
-        let resolved: ProjectModel[];
-        try {
-          resolved = await buildProjectModels(cli, manifest, { ...options, installWith: classifiers });
-        } catch (e) {
-          // Only a release without `--slim`/`--with` gets its defaults instead; any other install failure is the sync's.
-          if (!(e instanceof ElideCommandFailedError && e.args[0] === "install" && rejectedOption(e, ["--slim", "--with"]))) throw e;
-          this.ui.log(`  [${rel}] elide install rejected the classifier flags; retrying with the CLI defaults`);
-          step.end("failed", "classifier flags rejected; retrying with the CLI defaults");
-          step = parent;
-          resolved = await buildProjectModels(cli, manifest, options);
-        }
+        const resolved = await buildProjectModels(cli, { ...options, installWith, forceExport: changed });
         if (step !== parent) step.end();
         step = parent;
         for (const model of resolved) {
@@ -803,7 +796,7 @@ export class ElideWorkspace implements vscode.Disposable {
         if (!model) continue;
         project.model = model;
         await this.attachMembers(state, project, members);
-        // The model was resolved from whatever `elide install` left behind: that content is now the baseline. A
+        // Resolution may have updated the lockfile. Use its new content as the baseline. A
         // workspace records its one lockfile at the root.
         project.lockDigest = await lockfileDigest(project.root);
         models.push(...resolved);
@@ -1118,6 +1111,18 @@ export class ElideWorkspace implements vscode.Disposable {
       });
       return;
     }
+    if (e instanceof ProjectModelError) {
+      void vscode.window.showErrorMessage(`Elide: ${e.message}`, "Sync Again", "Installation docs", "Show Log").then((pick) => {
+        if (pick === "Sync Again") {
+          // A stale folder requests a new export.
+          this.markStale(folder);
+          void this.syncFolder(folder, "manual");
+        }
+        if (pick === "Installation docs") void vscode.env.openExternal(vscode.Uri.parse(INSTALL_DOCS));
+        if (pick === "Show Log") void this.ui.activity.openLog(sync);
+      });
+      return;
+    }
     const actions = ["Show Log", "Show Activity"];
     const location = manifestError?.locations[0];
     if (location) actions.unshift("Go to Error");
@@ -1169,7 +1174,7 @@ export class ElideWorkspace implements vscode.Disposable {
     const key = folder.uri.toString();
     let state = this.folders.get(key);
     if (!state) {
-      state = { folder, projects: new Map(), stale: false, staleMarks: 0, rerun: false, quietUntil: 0, elideMissing: false };
+      state = { folder, projects: new Map(), stale: false, staleMarks: 0, exportedMarks: 0, rerun: false, quietUntil: 0, elideMissing: false };
       this.folders.set(key, state);
     }
     return state;
@@ -1215,15 +1220,6 @@ function komodoSettings(): KomodoSettings {
     javaHome: config.komodoLspJavaHome,
     maxHeap: config.komodoLspMaxHeap,
   };
-}
-
-/**
- * Whether the CLI refused one of `options` as unknown, as a release that predates them does (picocli's "Unknown option:
- * '--slim'" or "Unmatched argument at index 1: '--slim'"), rather than failing at the command's work.
- */
-function rejectedOption(error: ElideCommandFailedError, options: readonly string[]): boolean {
-  return error.stderr.split("\n").some((line) =>
-    /unknown option|unmatched argument/i.test(line) && options.some((option) => line.includes(`'${option}'`) || line.includes(`'${option}=`)));
 }
 
 function realpathOrSelf(p: string): string {

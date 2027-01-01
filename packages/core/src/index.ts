@@ -50,6 +50,7 @@ export * from "./sourceRoots.js";
 export * from "./libraries.js";
 export * from "./jdk.js";
 export * from "./model.js";
+export * from "./syncModel.js";
 export * from "./kotlinLsp.js";
 export * from "./komodoLsp.js";
 export * from "./kotlinSetup.js";

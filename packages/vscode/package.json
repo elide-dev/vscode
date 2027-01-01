@@ -46,7 +46,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Syncing a project runs the workspace's Elide CLI (`elide project export`, `elide install`, `elide classpath`), so an untrusted workspace could execute arbitrary code."
+      "description": "Syncing a project runs the workspace's Elide CLI (`elide install`, `elide project export --resolved`, `elide build`), so an untrusted workspace could execute arbitrary code."
     },
     "virtualWorkspaces": {
       "supported": false,
@@ -1380,7 +1380,7 @@
                 "items": {
                   "type": "string"
                 },
-                "markdownDescription": "Build targets to debug, for `command: \"build\"`: `run`, `jvm-test`, … — `elide build --inspect` lists them."
+                "markdownDescription": "Build targets to debug, for `command: \"build\"`: `run`, `jvm-test`, … — `elide build --list-tasks` lists them."
               },
               "args": {
                 "type": "array",

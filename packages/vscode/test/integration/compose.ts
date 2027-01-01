@@ -64,8 +64,7 @@ export async function runComposeScenario(): Promise<void> {
   const operations = activity.getChildren();
   const sync = operations.find((operation) => operation.label.startsWith("Sync ") && operation.state === "succeeded");
   assert.ok(sync, "a finished sync in the Activity view");
-  const manifestStep = sync.children.find((step) => step.label === "Reading the project manifest");
-  assert.ok(manifestStep?.children.some((command) => command.label.startsWith("elide project export") && command.state === "succeeded"), "the sync's manifest step ran `elide project export`");
+  assert.ok(sync.children.some((step) => step.label === "Reading the project model"), "the sync read the project model");
   const opened = operations.find((operation) => operation.label === "Compose preview: PreviewGallery.kt" && operation.state === "succeeded");
   assert.ok(opened, "the preview build in the Activity view");
   const buildStep = opened.children.find((step) => step.label === "Build");

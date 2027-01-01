@@ -64,71 +64,22 @@ describe("decodeManifest", () => {
   test("a workspace root declares its members, and nothing else of a member", () => {
     const root = decodeManifest(workspaceManifest("root"));
     expect(root.workspaceMembers).toEqual(["model", "parser", "report", "cli"]);
-    expect(root.projectReferences).toEqual([]);
     expect(root.jars).toEqual({});
     const member = decodeManifest(workspaceManifest("cli"));
     expect(member.workspaceMembers).toEqual([]);
     expect(decodeManifest("{}").workspaceMembers).toEqual([]);
   });
 
-  test("project references, with or without an artifact, and the JARs a member declares", () => {
-    const cli = decodeManifest(workspaceManifest("cli"));
-    expect(cli.projectReferences).toEqual([
-      { project: "parser", test: false, provided: false },
-      { project: "report", artifact: "report", test: false, provided: false },
-    ]);
-    expect(cli.jars).toEqual({ cli: { sources: ["main"] } });
-    // Coordinates are not references; the root pins the version this one omits.
-    expect(decodeManifest(workspaceManifest("report")).projectReferences).toEqual([{ project: "model", test: false, provided: false }]);
+  test("the JARs a member declares", () => {
+    expect(decodeManifest(workspaceManifest("cli")).jars).toEqual({ cli: { sources: ["main"] } });
   });
 
-  const ref = (project: string, artifact?: string) => ({
-    "@type": "elide.dependencies.DependencyEntry.OfProjectArtifact",
-    value: { project, ...(artifact ? { artifact } : {}) },
-  });
   const member = (project: string) => ({ "@type": "elide.dependencies.DependencyRequest.OfProjectArtifact", value: { project } });
   const group = (use: string | undefined, consumers: string | undefined, ...projects: string[]) => ({
     "@type": "elide.dependencies.DependencyGroup",
     ...(use ? { use: { kind: use } } : {}),
     ...(consumers ? { consumers: { kind: consumers } } : {}),
     requests: projects.map(member),
-  });
-
-  test("a reference's group and owning source set decide whether it is a test or compile-only one", () => {
-    const m = decodeManifest(JSON.stringify({
-      dependencies: [
-        ref("api"),
-        { "@type": "elide.dependencies.DependencyEntry.OfString", value: "maven:g:a:1" },
-        group("compileOnly", undefined, "annotations"),
-        group("annotationProcessor", undefined, "processor"),
-        group("kotlinCompilerPlugin", undefined, "plugin"),
-        group(undefined, "jvmHostTests", "fixtures"),
-        group("compileOnly", "tests", "test-only"),
-        group(undefined, "androidInstrumentedTests", "device"),
-        group(undefined, "kotlinNative", "native"),
-      ],
-      sources: {
-        main: { "@type": "elide.sources.SourceSetSpec", paths: ["src/main/**"] },
-        test: { "@type": "elide.sources.SourceSetSpec", paths: ["src/test/**"], dependencies: [ref("api"), ref("helpers", "jar")] },
-        androidTest: { "@type": "elide.sources.SourceSetSpec", paths: ["src/androidTest/**"], dependencies: [ref("device")] },
-      },
-    }));
-    expect(m.projectReferences).toEqual([
-      { project: "api", test: false, provided: false },
-      { project: "annotations", test: false, provided: true },
-      { project: "fixtures", test: true, provided: false },
-      { project: "test-only", test: true, provided: false },
-      { project: "api", test: true, provided: false, sourceSet: "test" },
-      { project: "helpers", artifact: "jar", test: true, provided: false, sourceSet: "test" },
-    ]);
-  });
-
-  test("references of a set named tests are test references unless its declared type says otherwise", () => {
-    const decode = (type?: string) => decodeManifest(JSON.stringify({
-      sources: { tests: { "@type": "elide.sources.SourceSetSpec", ...(type ? { type } : {}), dependencies: [ref("api")] } },
-    })).projectReferences;
-    expect(decode()).toEqual([{ project: "api", test: true, provided: false, sourceSet: "tests" }]);
-    expect(decode("source")).toEqual([{ project: "api", test: false, provided: false, sourceSet: "tests" }]);
   });
 
   test("an annotation processor group with requests is what makes a project generate sources", () => {

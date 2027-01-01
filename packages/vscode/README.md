@@ -11,17 +11,19 @@ test, and debug commands are available from the editor.
 
 ## Features
 
-- **Project sync.** Opening a folder with `elide.pkl` resolves the manifest, installs the Maven, npm and PyPI packages that
-  are missing or out of date, and reads the compile classpath of every source set. Modern Elide's resolved source export
-  supplies conventional roots such as `src/main/kotlin` for all members in one call, while retaining explicit selectors.
-  Manifests nested inside another project (vendored checkouts, samples) are separate builds and are not imported,
+- **Project sync.** Opening a folder with `elide.pkl` installs the Maven, npm and PyPI packages that are missing or out of
+  date, members' included, then imports the project model returned by `elide project export --resolved` and cached
+  under `.dev/vscode/`: source sets with their resolved roots, classpaths, and the modules each compiles against, for
+  the root and every member. A model that is missing, out of date (a manifest or a Pkl module it reads changed, a dependency is gone, another Elide wrote it) or copied from another checkout is repaired by one
+  resolved export; one still unusable afterwards fails the sync with **Sync Again**. Manifests nested inside another
+  project (vendored checkouts, samples) are separate builds and are not imported,
   unless that project declares them as workspace members. Build outputs the model points into (generated sources,
   Android `R` and unpacked libraries) live in Elide's task trees under `.dev/out`; a build run outside a sync, in a
   terminal say, that moves them syncs the folder again without asking. A missing Elide component or pinned release
   (`.elideversion`) fails the sync with an action that installs it (`elide setup`, `elide use`) and syncs again.
-- **Multi-project workspaces.** A manifest declaring `workspace.members` is synced as one build: an install at the
-  root, one in each member missing npm or PyPI packages, then every member's own source sets, classpath and JDK. A member
-  consuming a sibling's artifact with `project("name")` depends on the sibling's modules, along with any siblings that artifact brings in the way Elide
+- **Multi-project workspaces.** A manifest declaring `workspace.members` is synced as one build: a single resolved export at
+  the root, then every member's own source sets, classpath and JDK. A member consuming a sibling's artifact with
+  `project("name")` depends on the sibling's modules, along with any siblings that artifact brings in the way Elide
   resolves the classpath, so code intelligence works across the workspace without first publishing those artifacts. Each member
   is also a project of its own in the sidebar (nested under the root), the Test Explorer, tasks, code lenses and
   debug configurations. Editing any member's manifest reloads the workspace. `Elide: Add Workspace Member…` generates
@@ -48,14 +50,14 @@ test, and debug commands are available from the editor.
   shows run-local JSON coverage without requiring JaCoCo XML on compatible CLIs, with LCOV/JaCoCo XML fallback for
   older CLIs. Coverage minimum failures error the project run while preserving individual passing test results.
 - **Elide sidebar.** An activity-bar view with each project's entrypoints, tasks, build targets (`elide build
-  --inspect`), source sets and dependencies; run, debug, build and sync straight from the tree. A workspace's
+  --list-tasks`), source sets and dependencies; run, debug, build and sync straight from the tree. A workspace's
   **Tasks → Build targets** groups targets by project in the CLI's order; standalone projects list them directly.
   Targets without descriptions stay alongside the others. **Pin to Top** (a
   task's, build target's or Android artifact's context menu) keeps a target in a **Pinned** section above the
   projects, and a **Frequently used** section lists the five targets run most often from the sidebar itself — runs
   from the CLI, code lenses or the palette are not counted. Both are remembered per workspace.
 - **Activity.** The sidebar's **Activity** view lists every sync, task and Compose preview build of the window, live
-  while it runs: each step (reading the manifest, installing dependencies, resolving classpaths, generating
+  while it runs: each step (installing dependencies, reading the model, generating
   resources, writing `workspace.json`), the `elide` commands it ran, and the build tasks those reported, each with
   its duration and share of the whole; a task Elide skipped is listed with the reason, such as `Up to date`, since its
   check takes time too. Tasks appear as they start, with the progress they
@@ -87,7 +89,7 @@ test, and debug commands are available from the editor.
 
 | | |
 | --- | --- |
-| [Elide](https://elide.dev) **1.7.0+** | Found via `elide.home`, `$ELIDE_HOME`, the platform install locations, or `PATH`. A project pinning an older release (`.elideversion`) is refused with the version found. |
+| [Elide](https://elide.dev) **1.7.0+**, with `project export --resolved` | Found via `elide.home`, `$ELIDE_HOME`, the platform install locations, or `PATH`. A project pinning an older release (`.elideversion`) is refused with the version found. Projects without JVM work import their manifest without modules. |
 | **Kotlin by JetBrains** (`JetBrains.kotlin-server`, ≥ 0.0.11), for the default language server | Install it from the Marketplace and complete its region/data-sharing prompt. Not needed with Komodo, which requires an explicit native bundle or an Elide CLI implementing managed Komodo commands. |
 | A JDK | `$JAVA_HOME`, SDKMAN, `/Library/Java/JavaVirtualMachines`, `/usr/lib/jvm`, or `elide.jdk.home`. Elide's bundled JDK image cannot be used for symbol resolution: it ships without a `release` file. |
 | An Android SDK, for Android projects | `android.sdk` in the manifest, `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, or where the SDK installs itself on this platform. `Elide: Install Android SDK Components` installs what a build is missing. |
@@ -392,7 +394,7 @@ application's own arguments and `elideArgs` for positional arguments of the Elid
 The extension runs `elide run --debugger`, waits for the JDWP listener, and attaches the configured debug adapter;
 ending the session stops the Elide process. The JDWP agent binds port 5005 by default, so one debug session at a
 time. `"command": "test"` debugs `elide test` instead, and `"command": "build"` debugs the build targets listed in
-`targets` (`run`, `jvm-test`, … — `elide build --inspect` lists them); the Elide sidebar offers a Debug action on
+`targets` (`run`, `jvm-test`, … — `elide build --list-tasks` lists them); the Elide sidebar offers a Debug action on
 every build target that supports it.
 
 The session VS Code shows is that attach, so a configuration's `postDebugTask` runs when it ends. `preLaunchTask`
@@ -460,16 +462,15 @@ Every other Android step — `android-resources-*`, `android-link-*`, `android-d
 `android-sign-*`, `android-bundle-*` — is listed under **Build targets** like any other target of the project. A
 target there that installs onto a device (it takes `--device`: `android-run-*`, `android-debug-*`, `android-test-*`)
 runs on the deployment target's device, resolved as **Run** resolves it, rather than on whichever device Elide would
-pick. Targets without descriptions appear in the same order as `elide build --inspect`, alongside the other targets.
+pick. Targets without descriptions appear in the same order as `elide build --list-tasks`, alongside the other targets.
 
 A published `.aar` dependency appears under **Dependencies** named by its coordinate, with the sources of the
 archive attached: Elide unpacks each one into `.dev/android/libraries/<group>/<artifact>/<version>/` and compiles
 against the `classes.jar` inside it, and a sync unpacks what is missing so symbols resolve before the first build.
 
 Two more entries appear there for an Android project: the **Android API `<level>` platform** (the `android.jar`
-every Android source compiles against) and the **Android resources of `<artifact>`** (the generated `R`). Neither
-is on the compile classpath — the device carries the framework and the APK's dex carries `R` — so a sync reads
-them from the provided classpath, and generates the `R` classes it does not find with `android-r-<artifact>`.
+every Android source compiles against) and the **Android resources of `<artifact>`** (the generated `R`). Sync reads both
+from the resolved compile classpath, generates missing `R` classes with `android-r-<artifact>` and exports again.
 Classes left on disk that Elide's build state no longer records (state lost, or a build stopped mid-way) are
 generated again the same way rather than left out.
 

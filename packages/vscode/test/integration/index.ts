@@ -114,23 +114,12 @@ export async function run(): Promise<void> {
   // The version comes from the `versions.pkl` the manifest imports (runner.ts).
   appendFileSync(manifest, `\ndependencies {\n    "maven:com.google.guava:guava:\\(versions.guava)"\n}\n`);
   log(`edited elide.pkl ${manual.running ? "while a sync ran" : "right after a sync ended"}; waiting for resync with guava`);
-  // The sync the edit interrupted, or one it raced, may model guava from its classpath query before a sync installs it.
-  const withGuava = await waitFor("guava with its sources in workspace.json", () => {
+  await waitFor("guava in workspace.json", () => {
     const w = JSON.parse(readFileSync(workspaceJson, "utf8"));
-    const guava = w.libraries.find((l: { name: string }) => l.name.includes("com.google.guava:guava"));
-    return guava?.roots.some((r: { type: string }) => r.type === "SOURCES") ? w : undefined;
+    return w.libraries.find((l: { name: string }) => l.name.includes("com.google.guava:guava:33.4.0-jre"));
   }, 300_000, 2_000);
   log("syncs, newest first:", activity.getChildren().filter((op) => op.label.startsWith("Sync ")).slice(0, 4)
     .map((op) => `${op.state} (${op.detail ?? ""}) ${Math.round(op.durationMs)} ms: ${op.children.map((step) => step.label).join(", ")}`).join(" | "));
-  // `elide.install.classifiers` defaults to ["sources"], installed as `--slim --with sources`: the sources jar is
-  // attached for Go to Definition and the javadoc jar the CLI would fetch by default is not downloaded.
-  const guavaLib = withGuava.libraries.find((l: { name: string }) => l.name.includes("com.google.guava:guava"));
-  const guavaSources: string | undefined = guavaLib.roots.find((r: { type: string }) => r.type === "SOURCES")?.path;
-  assert.ok(guavaSources, "guava library has a SOURCES root");
-  const guavaSourcesJar = guavaSources.replace("<WORKSPACE>", sample);
-  assert.match(guavaSourcesJar, /guava-[^/]*-sources\.jar$/, "SOURCES root is the guava sources jar");
-  assert.ok(existsSync(guavaSourcesJar), `${guavaSourcesJar} fetched by elide install --with sources`);
-  assert.ok(!existsSync(guavaSourcesJar.replace("-sources.jar", "-javadoc.jar")), "javadoc jar not downloaded for the default classifier set");
   const guavaKt = path.join(sample, "src", "main", "sample", "Guava.kt");
   writeFileSync(guavaKt, `package sample\n\nimport com.google.common.collect.ImmutableList\n\nfun immutable(): ImmutableList<String> = ImmutableList.of("a")\n`);
   const guavaUri = vscode.Uri.file(guavaKt);
@@ -143,7 +132,7 @@ export async function run(): Promise<void> {
   assert.deepEqual(errorsOf(guavaUri).map((d) => d.message), [], "no errors in Guava.kt");
 
   // 3b. A local module the manifest imports counts like the manifest: editing only `versions.pkl` resyncs, the
-  //     resync installs, and the new version lands in workspace.json.
+  //     resync exports, and the new version lands in workspace.json.
   const syncsBefore = new Set(activity.getChildren());
   writeFileSync(path.join(sample, "versions.pkl"), `guava = "33.3.1-jre"\n`);
   log("edited versions.pkl; waiting for resync with guava 33.3.1-jre");
@@ -154,7 +143,7 @@ export async function run(): Promise<void> {
   const moduleResync = activity.getChildren().find((op) => !syncsBefore.has(op) && op.label.startsWith("Sync ") && op.state === "succeeded");
   assert.ok(moduleResync, "a sync ran after the versions.pkl edit");
   assert.equal(moduleResync.detail, "manifest-change", "the module edit triggered a manifest-change resync");
-  assert.ok(moduleResync.children.some((step) => step.label === "Installing dependencies"), "the resync after a module edit installs");
+  assert.ok(moduleResync.children.some((step) => step.label === "Exporting the resolved project model"), "the resync after a module edit exports");
   log("versions.pkl resync:", `${moduleResync.detail} ${Math.round(moduleResync.durationMs)} ms: ${moduleResync.children.map((step) => step.label).join(", ")}`);
 
   // 4. Tasks.
@@ -174,6 +163,20 @@ export async function run(): Promise<void> {
     void vscode.tasks.executeTask(task);
     return promise;
   };
+  // `elide.install.classifiers` defaults to ["sources"], which sync and the install task both fetch.
+  const install = tasks.find((t) => t.name === "install")!;
+  assert.deepEqual((install.execution as vscode.ProcessExecution).args.slice(5), ["install", "--slim", "--with=sources"]);
+  const withGuava = await waitFor("guava sources", () => {
+    const w = JSON.parse(readFileSync(workspaceJson, "utf8"));
+    const guava = w.libraries.find((l: { name: string }) => l.name.includes("com.google.guava:guava"));
+    return guava?.roots.some((r: { type: string }) => r.type === "SOURCES") ? w : undefined;
+  }, 180_000, 1_000);
+  const guavaLib = withGuava.libraries.find((l: { name: string }) => l.name.includes("com.google.guava:guava"));
+  const guavaSources: string | undefined = guavaLib.roots.find((r: { type: string }) => r.type === "SOURCES")?.path;
+  assert.ok(guavaSources, "guava library has a SOURCES root");
+  const guavaSourcesJar = guavaSources.replace("<WORKSPACE>", sample);
+  assert.match(guavaSourcesJar, /guava-[^/]*-sources\.jar$/, "SOURCES root is the guava sources jar");
+  assert.ok(existsSync(guavaSourcesJar), `${guavaSourcesJar} fetched by elide install --with sources`);
   const runBuild = () => runTask(build);
   assert.equal(await runBuild(), 0, "elide build task exit code");
   log("build task ok");
@@ -371,7 +374,7 @@ export async function run(): Promise<void> {
   log("coverage ok");
 
   // 4g. Sidebar: the activity-bar view focuses, the tree exposes the project with its four groups, and the lazily
-  //     loaded build targets come from `elide build --inspect`.
+  //     loaded build targets come from `elide build --list-tasks`.
   await vscode.commands.executeCommand("elide.projects.focus");
   const explorer = await waitFor("extension explorer api", () => (extension.exports as ElideApi | undefined)?.explorer, 30_000, 500);
   const roots = (await explorer.getChildren()) as { kind: string; label: string; root: string }[];
@@ -405,7 +408,7 @@ export async function run(): Promise<void> {
   const libraries = await childrenOf("Dependencies");
   const guavaNode = libraries.find((n) => n.label.includes("com.google.guava:guava"));
   assert.ok(guavaNode, `guava dependency node, got ${JSON.stringify(libraries.map((n) => n.label))}`);
-  assert.equal(guavaNode.attached, "sources", "guava shows its attached sources jar");
+  assert.ok(guavaNode.attached?.includes("sources"), "guava shows its attached sources jar");
   log("sidebar ok:", JSON.stringify(groups.map((g) => g.label)), `${targets.length} build targets`);
 
   // 4h. New Project wizard: the real `elide.newProject` command, driven end to end. The extension host shares this

@@ -96,7 +96,7 @@ function optionArgs(name: string, value: ElideOptionValue): string[] {
 /**
  * `elide build` takes its targets and its options in one `trailing_var_arg` positional (`[TARGET|OPTION]…`), so an
  * option only reaches the build once a target has been typed: clap sees a leading `--device` as an argument it does
- * not know and refuses the invocation. The subcommand's own flags (`--inspect`, `--no-cache`) are scanned out of
+ * not know and refuses the invocation. The subcommand's own flags (`--list-tasks`, `--no-cache`) are scanned out of
  * that same list, so trailing them is safe, and the one order that works for every option is targets first.
  */
 const OPTIONS_AFTER_ARGS = "build";

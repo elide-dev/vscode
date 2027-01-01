@@ -57,7 +57,7 @@ interface ElideLaunchConfig extends vscode.DebugConfiguration {
    * resolve `entrypoint`/`jvm.main`. Only `run` and `test` take it — `build` takes `targets`.
    */
   entrypoint?: string;
-  /** Build targets to debug (`run`, `jvm-test`, … — see `elide build --inspect`); `build` only. */
+  /** Build targets to debug (`run`, `jvm-test`, … — see `elide build --list-tasks`); `build` only. */
   targets?: string[];
   /** Arguments passed to the debugged program, after `--`. */
   args?: string[];
@@ -514,7 +514,7 @@ export class ElideDebugConfigurationProvider implements vscode.DebugConfiguratio
     // build assembles nothing, no agent starts, and the session would wait for a banner that never comes.
     if (command === "build" && !invocation.args?.length) {
       void vscode.window.showErrorMessage(
-        "Elide: a `build` launch configuration needs at least one target in `targets` — `elide build --inspect` lists them (for instance `run` or `jvm-test`).",
+        "Elide: a `build` launch configuration needs at least one target in `targets` — `elide build --list-tasks` lists them (for instance `run` or `jvm-test`).",
       );
       return undefined;
     }

@@ -134,11 +134,8 @@ mock.module("@elide/ide-core", () => ({
     async capabilities() {
       return { version: "1.7.0", components: {}, globalFlags: [], commands: {} };
     }
-    async manifest() {
-      return {};
-    }
   },
-  buildProjectModels: (cli: { root: string }, _manifest: unknown, options: core.BuildModelOptions) => {
+  buildProjectModels: (cli: { root: string }, options: core.BuildModelOptions) => {
     builds.push({ root: cli.root, options });
     return build(cli.root, options);
   },
@@ -254,28 +251,14 @@ try {
       assert.equal(JSON.stringify([...folderSettings]), preferences, "runtime disable never rewrites engine preferences");
     }
     assert.ok(reloads.length > 0, "JetBrains reload continues independently");
-  } else if (scenario === "install-failure") {
+  } else if (scenario === "export-failure") {
     const app = await openFolder("app");
-    const offline = new core.ElideCommandFailedError(["install", "--slim", "--with=sources"], 1, "error: could not resolve com.example:lib:1.0 (network is unreachable)");
-    build = async (projectRoot, options) => {
-      if (options.installWith) throw offline;
-      return [model(projectRoot)];
-    };
+    const offline = new core.ElideCommandFailedError(["project", "export", "--resolved"], 1, "error: could not resolve com.example:lib:1.0 (network is unreachable)");
+    build = async () => { throw offline; };
     await workspace.syncFolder(app as never, "manual");
-    assert.equal(builds.length, 1, "an install failure is not retried without the classifier flags");
-    assert.equal(workspace.lastError(app as never), offline.message, "the sync reports the install's own failure");
+    assert.equal(builds.length, 1, "a failed export is not retried as a manifest-only sync");
+    assert.equal(workspace.lastError(app as never), offline.message);
     assert.equal(operations().at(-1)?.state, "failed");
-
-    // A release that predates the flags installs with its defaults.
-    builds.length = 0;
-    const unknown = new core.ElideCommandFailedError(["install", "--slim", "--with=sources"], 2, "Unknown options: '--slim', '--with=sources'");
-    build = async (projectRoot, options) => {
-      if (options.installWith) throw unknown;
-      return [model(projectRoot)];
-    };
-    await workspace.syncFolder(app as never, "manual");
-    assert.deepEqual(builds.map(({ options }) => options.installWith), [["sources"], undefined]);
-    assert.equal(workspace.lastError(app as never), undefined);
   } else if (scenario === "member-manifest") {
     const folder = await openFolder("ws", [".", "app", "lib"]);
     const wsRoot = folder.uri.fsPath;
@@ -284,7 +267,7 @@ try {
     assert.equal(workspace.manifestOwner(app as never), undefined, "a nested manifest no sync has read is not the root's");
     // The root's sync fails on its member's manifest before any member is tracked.
     build = async () => {
-      throw new core.ElideCommandFailedError(["project", "export"], 1, "manifest: app/elide.pkl: cannot find property", wsRoot);
+      throw new core.ElideCommandFailedError(["project", "export", "--resolved"], 1, "manifest: app/elide.pkl: cannot find property", wsRoot);
     };
     await workspace.syncFolder(folder as never, "startup");
     assert.equal(workspace.manifestOwner(app as never)?.root, wsRoot, "fixing the member's manifest makes the root stale");
@@ -349,7 +332,7 @@ try {
   } else if (scenario === "remove-folder") {
     const app = await openFolder("app");
     build = async () => {
-      throw new core.ElideCommandFailedError(["project", "export"], 1, "manifest: cannot find property", app.uri.fsPath);
+      throw new core.ElideCommandFailedError(["project", "export", "--resolved"], 1, "manifest: cannot find property", app.uri.fsPath);
     };
     await workspace.syncFolder(app as never, "startup");
     assert.equal(diagnostics.size, 1, "the failed sync points at the manifest");
