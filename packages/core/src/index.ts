@@ -6,6 +6,7 @@ export {
   LineSplitter,
   MANIFEST_NAME,
   OUTPUT_DIR,
+  PACKAGE_LOCKFILE_GLOB,
   defaultHomeCandidates,
   distributionAt,
   forgetCapabilities,
@@ -36,6 +37,7 @@ export * from "./artifacts.js";
 export * from "./buildTasks.js";
 export * from "./buildExtensions.js";
 export * from "./coverage.js";
+export { DEPENDENCY_FILES, dependencyInputs } from "./installs.js";
 export * from "./invocation.js";
 export * from "./init.js";
 export * from "./jvmTests.js";

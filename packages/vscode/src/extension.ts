@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { MANIFEST_NAME, WORKSPACE_JSON, forgetCapabilities, isLockfileName, nativeImageBinary, splitArgs, type ElideCommand, type ElideCommandInfo } from "@elide/ide-core";
+import { DEPENDENCY_FILES, MANIFEST_NAME, PACKAGE_LOCKFILE_GLOB, WORKSPACE_JSON, forgetCapabilities, isLockfileName, nativeImageBinary, splitArgs, type ElideCommand, type ElideCommandInfo } from "@elide/ide-core";
 import * as vscode from "vscode";
 import { ACTIVITY_VIEW_ID, type ElideActivityApi } from "./activity.js";
 import {
@@ -269,11 +269,20 @@ function registerWatchers(context: vscode.ExtensionContext, workspace: ElideWork
     if (workspace.projectsIn(project.folder).length > 0) void workspace.syncFolder(project.folder, "project-removed");
   });
 
+  // What `elide install` reads npm and PyPI dependencies from when a project has them, beside its manifest.
+  const requirements = vscode.workspace.createFileSystemWatcher(`**/{${DEPENDENCY_FILES.join(",")}}`);
+  const onRequirements = (uri: vscode.Uri) => {
+    const project = ownerOf(uri, (p) => path.dirname(p));
+    if (project) onStale(project.folder, path.basename(uri.fsPath), uri.fsPath);
+  };
+  requirements.onDidChange(onRequirements);
+  requirements.onDidCreate(onRequirements);
+  requirements.onDidDelete(onRequirements);
+
   const lockfiles = vscode.workspace.createFileSystemWatcher("**/.dev/elide.lock*");
-  const onLock = (uri: vscode.Uri) => {
-    if (!isLockfileName(path.basename(uri.fsPath))) return;
-    // `<project root>/.dev/elide.lock*.bin`: two levels up from the lockfile.
-    const project = ownerOf(uri, (p) => path.dirname(path.dirname(p)));
+  const packageLockfiles = vscode.workspace.createFileSystemWatcher(`**/${PACKAGE_LOCKFILE_GLOB}`);
+  const onLock = (uri: vscode.Uri, rootOf: (fsPath: string) => string) => {
+    const project = ownerOf(uri, rootOf);
     if (!project || workspace.isSelfInflicted(project.folder)) return;
     // Running an entrypoint or the tests rewrites the lockfile with the same content, which is no reason to
     // re-import: let the writes settle, then compare content and keep quiet unless the dependencies moved.
@@ -282,8 +291,15 @@ function registerWatchers(context: vscode.ExtensionContext, workspace: ElideWork
       if (await workspace.lockfileChanged(project)) onStale(project.folder, "lockfile", uri.fsPath);
     });
   };
-  lockfiles.onDidChange(onLock);
-  lockfiles.onDidCreate(onLock);
+  const onElideLock = (uri: vscode.Uri) => {
+    // `<project root>/.dev/elide.lock*.bin`: two levels up from the lockfile.
+    if (isLockfileName(path.basename(uri.fsPath))) onLock(uri, (p) => path.dirname(path.dirname(p)));
+  };
+  lockfiles.onDidChange(onElideLock);
+  lockfiles.onDidCreate(onElideLock);
+  const onPackageLock = (uri: vscode.Uri) => onLock(uri, (p) => path.dirname(p));
+  packageLockfiles.onDidChange(onPackageLock);
+  packageLockfiles.onDidCreate(onPackageLock);
 
   // A build outside a sync (a terminal's `elide build`) seals new task trees: a model pointing into the old ones
   // resolves stale `R` and generated sources until it syncs, which it does unprompted.
@@ -343,7 +359,9 @@ function registerWatchers(context: vscode.ExtensionContext, workspace: ElideWork
 
   context.subscriptions.push(
     manifests,
+    requirements,
     lockfiles,
+    packageLockfiles,
     trees,
     pins,
     workspace.onDidChangeModules(watchModules),

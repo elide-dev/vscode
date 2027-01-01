@@ -1,5 +1,5 @@
 import path from "node:path";
-import { MANIFEST_NAME, OUTPUT_DIR, importedModules } from "@elide/ide-core";
+import { DEPENDENCY_FILES, MANIFEST_NAME, OUTPUT_DIR, dependencyInputs, importedModules } from "@elide/ide-core";
 
 /** What {@link projectModules} needs to know of a tracked project. */
 export interface ModuleReader {
@@ -11,9 +11,10 @@ export interface ModuleReader {
 }
 
 /**
- * The local Pkl modules the manifests of each project read, keyed by project root. A workspace root reads its
- * members' manifests as well, as its sync does. Manifests are left out, the manifest watcher covers those, and so is
- * anything under `.dev`.
+ * The local Pkl modules the manifests of each project read, and the files its npm and PyPI requirements are spread
+ * over (included requirements files, packages of an npm workspace), keyed by project root. A workspace root reads its
+ * members' manifests as well, as its sync does. Manifests and the {@link DEPENDENCY_FILES} beside them are left out,
+ * watchers of their own cover those, and so is anything under `.dev`.
  *
  * The inputs of the project models answer when every project of the group has them; a project no sync has resolved
  * yet has none, and the manifests' text is scanned for the whole group instead.
@@ -26,7 +27,12 @@ export async function projectModules(projects: readonly ModuleReader[]): Promise
     const read = group.every((p) => p.inputs !== undefined && p.inputs.length > 0)
       ? [...new Set(group.flatMap((p) => p.inputs ?? []))]
       : await importedModules(group.map((p) => p.manifestPath));
-    modules.set(project.root, read.filter((m) => path.basename(m) !== MANIFEST_NAME && !m.split(path.sep).includes(OUTPUT_DIR)));
+    const required = (await dependencyInputs(project.root))
+      .filter((file) => !(DEPENDENCY_FILES.includes(path.basename(file)) && projects.some((p) => p.root === path.dirname(file))));
+    modules.set(project.root, [
+      ...read.filter((m) => path.basename(m) !== MANIFEST_NAME && !m.split(path.sep).includes(OUTPUT_DIR)),
+      ...required,
+    ]);
   }
   return modules;
 }

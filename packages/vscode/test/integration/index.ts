@@ -163,12 +163,10 @@ export async function run(): Promise<void> {
     void vscode.tasks.executeTask(task);
     return promise;
   };
-  // Sources are optional. Request them with the install task, then re-import the resolved classpath.
+  // `elide.install.classifiers` defaults to ["sources"], which sync and the install task both fetch.
   const install = tasks.find((t) => t.name === "install")!;
   assert.deepEqual((install.execution as vscode.ProcessExecution).args.slice(5), ["install", "--slim", "--with=sources"]);
-  assert.equal(await runTask(install), 0, "elide install task exit code");
-  await vscode.commands.executeCommand("elide.sync");
-  const withGuava = await waitFor("guava sources after explicit install", () => {
+  const withGuava = await waitFor("guava sources", () => {
     const w = JSON.parse(readFileSync(workspaceJson, "utf8"));
     const guava = w.libraries.find((l: { name: string }) => l.name.includes("com.google.guava:guava"));
     return guava?.roots.some((r: { type: string }) => r.type === "SOURCES") ? w : undefined;

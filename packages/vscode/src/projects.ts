@@ -99,7 +99,7 @@ const JDK_SETTING = "jdkForSymbolResolution";
 /** Remembers the JDK path this extension wrote to user settings, so a value the user chose is never clobbered. */
 const JDK_STATE_KEY = "elide.intellij.jdkForSymbolResolution";
 /** Settings a folder's models are resolved with (build flags reach the manifest as `build.flags`); see {@link ElideWorkspace.settingsChanged}. */
-const MODEL_SETTINGS = ["elide.flags", "elide.home", "elide.jdk.home"];
+const MODEL_SETTINGS = ["elide.flags", "elide.home", "elide.jdk.home", "elide.install.classifiers"];
 /** The answer to {@link ElideWorkspace.offerWorkspaceJsonExclude}, per folder. */
 const WORKSPACE_JSON_EXCLUDE_KEY = "elide.workspaceJson.gitExclude";
 /**
@@ -744,6 +744,7 @@ export class ElideWorkspace implements vscode.Disposable {
     this.ui.log(`elide: ${dist.bin}`);
 
     const models: ProjectModel[] = [];
+    const installWith = [...config.installClassifiers].sort();
     const roots = [...state.projects.values()].filter((p) => !p.workspaceRoot);
     for (const project of roots) {
       const rel = path.relative(folderPath, project.root) || ".";
@@ -780,7 +781,7 @@ export class ElideWorkspace implements vscode.Disposable {
         this.ui.log(`  [${rel}] elide ${version}`);
         if (!isSupportedElideVersion(version)) throw new UnsupportedElideVersionError(version);
         const options: BuildModelOptions = { onCommand, onProject, signal, onProgress: begin, jdk: { override: config.jdkHome } };
-        const resolved = await buildProjectModels(cli, { ...options, forceExport: changed });
+        const resolved = await buildProjectModels(cli, { ...options, installWith, forceExport: changed });
         if (step !== parent) step.end();
         step = parent;
         for (const model of resolved) {

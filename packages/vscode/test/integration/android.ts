@@ -95,7 +95,7 @@ export async function runAndroidScenario(): Promise<void> {
   assert.ok(runningTasks.size > 0, "build tasks showed in the Activity view while they ran");
   const commands = descendants(sync).map((node) => node.label);
   assert.ok(commands.some((label) => label.startsWith("elide project export --resolved")), "sync requested resolved classpaths");
-  assert.ok(!commands.some((label) => /^elide (install|classpath)\b/.test(label)), "no separate install or classpath queries");
+  assert.ok(!commands.some((label) => /^elide classpath\b/.test(label)), "no separate classpath queries");
   const skipped = descendants(sync).filter((node) => node.state === "skipped");
   log(`skipped tasks kept: ${skipped.length}, e.g. ${skipped.slice(0, 3).map((node) => `${node.label} (${node.detail}, ${Math.round(node.durationMs)} ms)`).join(" | ")}`);
   assert.ok(skipped.length > 0 && skipped.every((node) => node.detail), "skipped tasks stay in the Activity view with the reason");

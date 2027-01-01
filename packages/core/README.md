@@ -8,7 +8,7 @@ is referenced anywhere in this package.
 
 | Module | Responsibility |
 | --- | --- |
-| `elide.ts` | Locate an Elide distribution (explicit home, `$ELIDE_HOME`, platform install locations, `PATH`) and run CLI commands (`project export`, `project export --resolved`, `classpath` / batched `classpath --json`, `build`) with `ELIDE_PROGRESS=json`. |
+| `elide.ts` | Locate an Elide distribution (explicit home, `$ELIDE_HOME`, platform install locations, `PATH`) and run CLI commands (`project export`, `project export --resolved`, `install`, `classpath` / batched `classpath --json`, `build`) with `ELIDE_PROGRESS=json`. |
 | `buildOutput.ts` | Read what Elide reports about a build: `ELIDE_PROGRESS=json` records, and the text an older CLI prints. |
 | `timeline.ts`, `commandTimeline.ts` | Time an operation as a tree of steps, and follow each CLI process it starts as a step with its build tasks, their progress and a live status line. |
 | `manifest.ts` | Decode the exported project JSON into a typed manifest: source sets, Kotlin compiler options, entrypoints, JVM settings. |

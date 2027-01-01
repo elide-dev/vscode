@@ -40,7 +40,7 @@ export interface ElideConfig {
   nativeMiMode: NativeMiMode;
   /** Explicit `gdb`/`lldb-mi` binary for Native Image sessions; empty resolves one from `PATH`. */
   miDebuggerPath: string | undefined;
-  /** Classifier jars fetched by the install task (`elide install --with …`). */
+  /** Classifier jars fetched during sync (`elide install --with …`). */
   installClassifiers: string[];
   /** Android SDK root for the device list; empty resolves the one the build would use. */
   androidSdk: string | undefined;
@@ -143,7 +143,7 @@ function debugAdapter(c: vscode.WorkspaceConfiguration): DebugAdapterChoice {
 
 /**
  * Workspace-level defaults for one command: the shared build flags plus that command's configured options. `install`
- * fetches the classifiers `elide.install.classifiers` names; `elide.install.options` overrides them.
+ * fetches the classifiers `elide.install.classifiers` names, as sync does; `elide.install.options` overrides them.
  */
 export function configuredInvocation(settings: ElideConfig, command: ElideCommand): ElideInvocationOptions {
   const configured = settings.commandOptions[command] ?? {};

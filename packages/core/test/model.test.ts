@@ -66,6 +66,8 @@ function standIn(root: string) {
   const resolved = path.join(home, "resolved.json");
   writeFileSync(resolved, existsSync(syncModelFile(root)) ? readFileSync(syncModelFile(root)) :
     JSON.stringify({ format: "elide.project.sync", version: 1, projects: [] }));
+  const exported = JSON.parse(readFileSync(resolved, "utf8")).projects[0];
+  writeFileSync(path.join(home, "export.json"), JSON.stringify(exported?.manifest ?? { name: "plain" }));
   writeFileSync(
     path.join(home, "bin", "elide"),
     `#!/bin/sh
@@ -73,10 +75,11 @@ echo "$*" >> "${log}"
 case "$*" in
   "info --json") echo '{"version":"1.7.0","components":{},"globalFlags":[],"commands":{}}' ;;
   "project export --resolved"*) cat "${resolved}" ;;
+  install*) ;;
   "toolchain list --json") echo '{}' ;;
   "build --list-tasks") ;;
   build*) exit 0 ;;
-  "project export") if [ -f "${home}/export.json" ]; then cat "${home}/export.json"; else echo '{"name":"plain"}'; fi ;;
+  "project export"*) cat "${home}/export.json" ;;
   *) echo "elide $1: unknown" >&2; exit 2 ;;
 esac
 `,
@@ -179,7 +182,31 @@ describe("buildProjectModels", () => {
     ]);
   });
 
-  test("a cold sync exports one workspace bundle per flag set and never uses install", async () => {
+  test("installs the workspace before exporting its model, and neither again when nothing changed", async () => {
+    const root = fixture("workspace");
+    const { cli, argv } = standIn(root);
+    rmSync(syncModelFile(root));
+    await buildProjectModels(cli, { installWith: ["sources"], jdk: { override: "/nonexistent" } });
+    const steps = () => argv().filter((args) => args.startsWith("install") || args.startsWith("project export --resolved"));
+    const bundle = JSON.parse(readFileSync(syncModelFile(root), "utf8"));
+    expect(bundle.projects).toHaveLength(3);
+    const first = steps();
+    expect(first).toEqual([
+      "install --slim --with=sources",
+      "install --ecosystems=npm,pypi",
+      "install --ecosystems=npm,pypi",
+      "project export --resolved",
+    ]);
+    await buildProjectModels(cli, { installWith: ["sources"], jdk: { override: "/nonexistent" } });
+    expect(steps()).toEqual(first);
+
+    // A member's npm package is no reason to export the JVM model again.
+    writeFileSync(path.join(root, "app/package.json"), "{}");
+    await buildProjectModels(cli, { installWith: ["sources"], jdk: { override: "/nonexistent" } });
+    expect(steps().slice(first.length)).toEqual(["install --ecosystems=npm,pypi"]);
+  });
+
+  test("a cold sync exports one workspace bundle per flag set", async () => {
     const root = fixture("workspace");
     const { cli, argv } = standIn(root);
     rmSync(syncModelFile(root));
@@ -187,7 +214,7 @@ describe("buildProjectModels", () => {
     for (const current of [cli, flagged, cli, flagged]) {
       expect((await build(current)).map((project) => project.name)).toEqual(["shop", "lib", "app"]);
     }
-    expect(argv().filter((args) => args.startsWith("project") || args.startsWith("install"))).toEqual([
+    expect(argv().filter((args) => args.startsWith("project export --resolved"))).toEqual([
       "project export --resolved",
       "project export --resolved -f ci",
     ]);

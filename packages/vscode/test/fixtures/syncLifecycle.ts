@@ -407,14 +407,12 @@ try {
     await until(() => operations().length === 2 && !workspace.isSyncing(app as never), "a sync with the new distribution");
     assert.equal(workspace.lastError(app as never), undefined);
     // Whatever else the model was resolved with leaves it out of date, without syncing on its own.
-    workspace.settingsChanged(changed("elide.install.classifiers") as never);
-    assert.equal(workspace.isStale(app as never), false, "install task options do not affect the resolved export");
-    for (const key of ["elide.jdk.home", "elide.flags", "elide.home"]) {
+    for (const key of ["elide.jdk.home", "elide.install.classifiers", "elide.flags", "elide.home"]) {
       await workspace.syncFolder(app as never, "manual");
       workspace.settingsChanged(changed(key) as never);
       assert.equal(workspace.isStale(app as never), true, `${key} leaves the model out of date`);
     }
-    assert.equal(operations().length, 5);
+    assert.equal(operations().length, 6);
     // Komodo runs from the distribution: a new elide.home restarts it with the models the folder has.
     folderSettings.get(app.uri.fsPath)!["kotlinLsp.server"] = "komodo";
     await workspace.syncFolder(app as never, "manual");

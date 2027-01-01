@@ -46,7 +46,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Syncing a project runs the workspace's Elide CLI (`elide project export --resolved`, `elide build`), so an untrusted workspace could execute arbitrary code."
+      "description": "Syncing a project runs the workspace's Elide CLI (`elide install`, `elide project export --resolved`, `elide build`), so an untrusted workspace could execute arbitrary code."
     },
     "virtualWorkspaces": {
       "supported": false,
@@ -223,7 +223,7 @@
             "never"
           ],
           "default": "prompt",
-          "description": "What to do when elide.pkl changes, or a local Pkl module it imports, amends or extends (such as a shared versions.pkl), or when the lockfile's resolved dependencies do. Rewrites of .dev/elide.lock*.bin that leave the dependencies unchanged (every elide run/test/build does one) are ignored."
+          "description": "What to do when elide.pkl changes, or a local Pkl module it imports, amends or extends (such as a shared versions.pkl), when package.json, pyproject.toml or requirements.txt beside it does, or when the lockfile's resolved dependencies do. Rewrites of .dev/elide.lock*.bin that leave the dependencies unchanged (every elide run/test/build does one) are ignored."
         },
         "elide.sync.showProgressNotification": {
           "type": "boolean",
@@ -328,7 +328,7 @@
             "sources"
           ],
           "uniqueItems": true,
-          "markdownDescription": "Classifier jars fetched by the `install` task for declared Maven packages. Sync attaches available jars but does not request classifiers. `sources` lets Go to Definition open library code in the Kotlin LSP; `docs` adds javadoc jars; an empty list installs classes only. Elide's own Kotlin and JUnit jars are published without classifiers."
+          "markdownDescription": "Classifier jars installed for the manifest's declared Maven packages. `sources` lets Go to Definition open library code in the Kotlin LSP; `docs` adds javadoc jars; an empty list installs classes only. Elide's own Kotlin and JUnit jars are published without classifiers."
         },
         "elide.android.sdk": {
           "type": "string",
@@ -462,7 +462,7 @@
               ]
             }
           },
-          "markdownDescription": "Default options for `elide install`, keyed by option name. The `install` task fetches the classifiers `#elide.install.classifiers#` names; `slim` and `with` here override that."
+          "markdownDescription": "Default options for `elide install`, keyed by option name. The `install` task fetches the classifiers `#elide.install.classifiers#` names, as project sync does; `slim` and `with` here override that."
         },
         "elide.codeLens.enabled": {
           "type": "boolean",

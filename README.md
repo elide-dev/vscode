@@ -46,15 +46,18 @@ and a pinned (`&version=`) link.
 Opening a folder that contains `elide.pkl` runs a **sync**:
 
 1. `elide info --json` reports the effective Elide version, commands and components, respecting `.elideversion`.
-2. The extension checks its cached bundle under `.dev/vscode/` against the checkout, Elide version, build flags,
+2. `elide install` — Maven, npm and PyPI packages, only when they are not in place: a manifest, a requirements file, a
+   lockfile, the classifiers, the build flags or the Elide version changed since the last install, or an installed
+   package is gone.
+3. The extension checks its cached bundle under `.dev/vscode/` against the checkout, Elide version, build flags,
    manifest inputs and dependency files. If needed, `elide project export --resolved` resolves missing prerequisites
    and returns the project's source sets, classpaths and module dependencies. An unusable export fails the sync.
-3. Android projects build missing unpacked libraries and resource identifiers, then export again. Projects without
+4. Android projects build missing unpacked libraries and resource identifiers, then export again. Projects without
    JVM work use the plain `elide project export` manifest and import no modules.
-4. `workspace.json` is written at the workspace folder root in the Kotlin LSP's JSON workspace format (one module per
+5. `workspace.json` is written at the workspace folder root in the Kotlin LSP's JSON workspace format (one module per
    source set, one library per jar with `-sources.jar`/`-javadoc.jar` attached when present, the selected JDK as SDK,
    Kotlin language/API level and free compiler args as kotlinc flags).
-5. Two Kotlin LSP settings are maintained: `intellij.buildTool` is pinned to `json` in the workspace, and
+6. Two Kotlin LSP settings are maintained: `intellij.buildTool` is pinned to `json` in the workspace, and
    `intellij.jdkForSymbolResolution` is written to **user** settings. A running Kotlin LSP is then asked to reload.
 
 `workspace.json` is a generated artifact — add it to `.gitignore`. Every `elide.pkl` under a workspace folder (outside
@@ -64,8 +67,9 @@ project does not invoke: only the outermost manifest of each tree is imported, a
 trigger a sync.
 
 The exception is an Elide workspace: a root manifest declaring `workspace.members` is resolved with its members, the
-way the CLI builds them as one graph. A single resolved export at the root includes eligible members. A member's
-classpath names a sibling's JAR as the path that sibling's build writes (`<member>/../<sibling>/.dev/artifacts/jar/…`);
+way the CLI builds them as one graph. `elide install` at the root covers the Maven packages of every member; npm and
+PyPI packages are installed in each member that needs them. A single resolved export at the root includes eligible
+members. A member's classpath names a sibling's JAR as the path that sibling's build writes (`<member>/../<sibling>/.dev/artifacts/jar/…`);
 that entry is not a library but a module dependency on the source sets the JAR packages, exported so it carries
 through, which lets the Kotlin LSP resolve sibling code without building it. Once synced, every member is a project of
 its own for path-keyed features (code lenses, tests, tasks, debugging), and edits to its manifest resync the workspace.
@@ -591,11 +595,11 @@ standalone `tsc` build. They do not install Node.js types or change the project'
 | `elide.home` | `""` | Distribution root containing `bin/elide`. |
 | `elide.jdk.home` | `""` | JDK for symbol resolution; else `jvm.javaHome`, `$JAVA_HOME`, installed JDKs matching `jvm.target`. |
 | `elide.sync.onStartup` | `true` | Sync when the workspace opens. |
-| `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl` changes, or when the lockfile's resolved dependencies do. Lockfile writes with unchanged content are ignored; current Elide preserves the file when its records have not changed. |
+| `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl`, `package.json`, `pyproject.toml` or `requirements.txt` changes, or when the lockfile's resolved dependencies do. Lockfile writes with unchanged content are ignored; current Elide preserves the file when its records have not changed. |
 | `elide.kotlinLsp.writeWorkspaceJson` | `true` | Write `<folder>/workspace.json` for the JetBrains server; never for a Komodo folder. |
 | `elide.kotlinLsp.server` | `"jetbrains"` | `komodo` (experimental): native Kotlin services; requires an explicit bundle or a CLI with managed Komodo commands. |
 | `elide.kotlinLsp.komodo.path`, `.pluginDirectory`, `.javaHome`, `.maxHeap` | `""` | Overrides for executable, compiler plugins, JDK inputs and heap. Empty requires Elide's managed-resolution command. |
-| `elide.install.classifiers` | `["sources"]` | Classifiers fetched by the `install` task for declared Maven packages (`sources`, `docs`); empty installs classes only. Elide's own Kotlin/JUnit jars have none. |
+| `elide.install.classifiers` | `["sources"]` | Classifiers installed for declared Maven packages (`sources`, `docs`); empty installs classes only. Elide's own Kotlin/JUnit jars have none. |
 | `elide.flags` | `[]` | `-f NAME[=VALUE]` build flags for every invocation, sync included; changing them marks the model stale. |
 | `elide.build.options` | `{}` | Default options for `elide build`, e.g. `{ "no-cache": true }`. |
 | `elide.run.options` | `{}` | Default options for `elide run`. |

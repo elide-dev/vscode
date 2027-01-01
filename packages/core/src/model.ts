@@ -17,6 +17,7 @@ import {
 } from "./android.js";
 import { buildTasksOf, unqualifiedTaskName, type BuildTaskInfo } from "./buildTasks.js";
 import { ElideCli, type RunOptions } from "./elide.js";
+import { installDependencies } from "./installs.js";
 import { resolveJdk, type Jdk, type ResolveJdkOptions } from "./jdk.js";
 import { DEFAULT_LIBRARIES_ROOT, libraryFor, type LibraryModel } from "./libraries.js";
 import type { AndroidArtifactKind, Manifest, SourceSet, SourceSetType } from "./manifest.js";
@@ -145,6 +146,11 @@ export interface BuildModelOptions {
   signal?: AbortSignal;
   /** Refresh even a current bundle when settings or build outputs change. */
   forceExport?: boolean;
+  /**
+   * Exact classifier set for `elide install` (`sources`, `docs`). Omitted: the CLI default (sources and javadoc);
+   * `[]`: classes only.
+   */
+  installWith?: readonly string[];
   jdk?: ResolveJdkOptions;
   exists?: (p: string) => boolean;
 }
@@ -302,6 +308,19 @@ export async function buildProjectModels(cli: ElideCli, opts: BuildModelOptions 
 
   opts.onProgress?.("Reading the project model");
   let read = opts.forceExport ? undefined : await readSyncedProjects(root, elideVersion, cli.flags);
+  const synced = read?.synced;
+  const members = synced
+    ? synced.members.map((member) => path.relative(synced.root.root, member.root))
+    : (await cli.manifest(run)).workspaceMembers;
+  const installs = await installDependencies(
+    [root, ...members.map((member) => normalizePath(path.resolve(root, member)))]
+      .map((directory) => ({ root: directory, cli: directory === root ? cli : new ElideCli(cli.dist, directory, cli.flags) })),
+    { elideVersion, with: opts.installWith },
+    run,
+    (project) => opts.onProgress?.(project.root === root ? "Installing dependencies" : `Installing the npm and PyPI packages of ${path.relative(root, project.root)}`),
+  );
+  // An install can change what the model was resolved from.
+  if (installs.installed && synced) read = await readSyncedProjects(root, elideVersion, cli.flags);
   if (!read || read.problem) {
     opts.onProgress?.("Exporting the resolved project model");
     read = await exportSyncedProjects(cli, elideVersion, run);
@@ -409,6 +428,7 @@ export async function buildProjectModels(cli: ElideCli, opts: BuildModelOptions 
     for (const r of resolved.slice(1)) r.model.workspaceRoot = root;
   }
   wireModuleDependencies(resolved);
+  await installs.record();
   return resolved.map((r) => r.model);
 }
 

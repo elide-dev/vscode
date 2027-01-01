@@ -11,10 +11,10 @@ test, and debug commands are available from the editor.
 
 ## Features
 
-- **Project sync.** Opening a folder with `elide.pkl` imports the project model returned by `elide project export --resolved`
-  and cached under `.dev/vscode/`: source sets with their resolved roots, classpaths, and the modules each compiles
-  against, for the root and every member. A model that is missing, out of date (a manifest or a Pkl module it reads
-  changed, a dependency is gone, another Elide wrote it) or copied from another checkout is repaired by one
+- **Project sync.** Opening a folder with `elide.pkl` installs the Maven, npm and PyPI packages that are missing or out of
+  date, members' included, then imports the project model returned by `elide project export --resolved` and cached
+  under `.dev/vscode/`: source sets with their resolved roots, classpaths, and the modules each compiles against, for
+  the root and every member. A model that is missing, out of date (a manifest or a Pkl module it reads changed, a dependency is gone, another Elide wrote it) or copied from another checkout is repaired by one
   resolved export; one still unusable afterwards fails the sync with **Sync Again**. Manifests nested inside another
   project (vendored checkouts, samples) are separate builds and are not imported,
   unless that project declares them as workspace members. Build outputs the model points into (generated sources,
@@ -56,7 +56,7 @@ test, and debug commands are available from the editor.
   projects, and a **Frequently used** section lists the five targets run most often from the sidebar itself — runs
   from the CLI, code lenses or the palette are not counted. Both are remembered per workspace.
 - **Activity.** The sidebar's **Activity** view lists every sync, task and Compose preview build of the window, live
-  while it runs: each step (reading the model, resolving dependencies, generating
+  while it runs: each step (installing dependencies, reading the model, generating
   resources, writing `workspace.json`), the `elide` commands it ran, and the build tasks those reported, each with
   its duration and share of the whole; a task Elide skipped is listed with the reason, such as `Up to date`, since its
   check takes time too. Tasks appear as they start, with the progress they
@@ -194,7 +194,7 @@ Build/sync need an Elide distribution supporting build extensions, selected with
 | `elide.home` | `""` | Distribution root containing `bin/elide`. |
 | `elide.jdk.home` | `""` | JDK for symbol resolution; else the runnable JDK `elide toolchain list` reports, `jvm.javaHome`, `$JAVA_HOME`, installed JDKs matching `jvm.target`. |
 | `elide.sync.onStartup` | `true` | Sync when the workspace opens, or when the folder is added to it. |
-| `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl`, a local Pkl module it imports, amends or extends, or the lockfile changes. |
+| `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl`, a local Pkl module it imports, amends or extends, `package.json`, `pyproject.toml`, `requirements.txt` or the lockfile changes. |
 | `elide.sync.showProgressNotification` | `true` | Show a notification with the step in progress and a Cancel button while a sync runs for more than two seconds. |
 | `elide.kotlinLsp.writeWorkspaceJson` | `true` | Write `<folder>/workspace.json` for the JetBrains server; never for a Komodo folder. |
 | `elide.kotlinLsp.server` | `"jetbrains"` | `komodo` (experimental) replaces the JetBrains server for the folder with Komodo's native language server. See below. |
@@ -202,7 +202,7 @@ Build/sync need an Elide distribution supporting build extensions, selected with
 | `elide.kotlinLsp.komodo.pluginDirectory` | `""` | Developer compiler-plugin override. Empty uses the managed bundle's directory or an explicit developer executable's own plugins. |
 | `elide.kotlinLsp.komodo.javaHome` | `""` | Developer JDK input override. Empty uses Elide's resolved JDK inputs; an explicit developer executable instead inherits `JAVA_HOME`. |
 | `elide.kotlinLsp.komodo.maxHeap` | `""` | Native heap cap (`768m`, `1g`); empty leaves Komodo's default. |
-| `elide.install.classifiers` | `["sources"]` | Classifiers installed for declared Maven packages (`sources`, `docs`), by the `install` task (`--slim --with …`); empty installs classes only. Elide's own Kotlin/JUnit jars have none. |
+| `elide.install.classifiers` | `["sources"]` | Classifiers installed for declared Maven packages (`sources`, `docs`), by sync and the `install` task (`--slim --with …`); empty installs classes only. Elide's own Kotlin/JUnit jars have none. |
 | `elide.flags` | `[]` | `-f NAME[=VALUE]` build flags for every Elide invocation, project sync included. |
 | `elide.build.options`, `elide.run.options`, `elide.test.options`, `elide.install.options` | `{}` | Default CLI options per command. |
 | `elide.debug.adapter` | `"intellij"` | Attach with the JetBrains JVM debugger (`intellij`), Debugger for Java (`java`) or Komodo's Kotlin debugger (`komodo`). Unset, a Komodo folder uses `komodo`. |
@@ -291,7 +291,7 @@ it does not fail unrelated sync steps, discard resolved build models or report `
   scopes (`entity.name.function.composable.kotlin`, …) for themes that style them.
 
 Navigation keeps working while a file has errors. A library declaration opens read-only from its `-sources.jar`
-(run the `install` task with `sources` in `elide.install.classifiers`, then sync), or as signatures rendered from the class
+(`elide.install.classifiers` installs them for declared Maven packages), or as signatures rendered from the class
 files when there are none; these documents have `komodo-library:` URIs and are served by the server
 (`komodo/libraryContent`), never synchronized with it. Library items of a type or call hierarchy carry `jar:` URIs that
 VS Code cannot open.
