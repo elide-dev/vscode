@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   elideInvocationArgs,
@@ -34,6 +35,48 @@ interface GuestLaunchConfig extends vscode.DebugConfiguration {
   stopOnEntry?: boolean;
   host?: string;
   port?: number;
+  /** Key of the {@link GuestTestLaunch} the Test Explorer started this session for. */
+  testLaunch?: string;
+}
+
+/** What a debugged test run hands back to the Test Explorer. */
+interface GuestTestLaunch {
+  onLine: (line: string, stderr: boolean) => void;
+  /** The process is gone; `null` when it was stopped rather than finished. */
+  onClose: (code: number | null) => void;
+  cancel?: () => void;
+}
+
+const testLaunches = new Map<string, GuestTestLaunch>();
+
+/**
+ * Debug one test file under `elide test --debugger=dap`, passing its output lines on as they arrive. Resolves with the
+ * exit code once the process ends, or `null` when the session was stopped or never started.
+ */
+export async function debugGuestTests(
+  folder: vscode.WorkspaceFolder,
+  launch: { file: string; cwd: string; elideArgs: string[]; env: Readonly<Record<string, string>> },
+  testRun: vscode.TestRun,
+  onLine: GuestTestLaunch["onLine"],
+  token: vscode.CancellationToken,
+): Promise<number | null> {
+  const id = randomUUID();
+  const { promise, resolve } = Promise.withResolvers<number | null>();
+  const entry: GuestTestLaunch = { onLine, onClose: resolve };
+  testLaunches.set(id, entry);
+  const cancellation = token.onCancellationRequested(() => entry.cancel?.());
+  try {
+    const started = await vscode.debug.startDebugging(folder, {
+      type: GUEST_DEBUG_TYPE, request: "launch", name: `Elide: Test ${path.basename(launch.file)}`, command: "test",
+      program: launch.file, cwd: launch.cwd, elideArgs: launch.elideArgs, env: { ...launch.env }, testLaunch: id,
+    }, { testRun });
+    // A launch that failed has closed its process already, with the code that says why.
+    if (!started) resolve(null);
+    return await promise;
+  } finally {
+    cancellation.dispose();
+    testLaunches.delete(id);
+  }
 }
 
 /** The project a guest file belongs to: the deepest tracked root above it. */
@@ -101,6 +144,7 @@ class GuestDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
       programArgs: elideStringArrayFrom(config.args),
     });
     const { promise, resolve, reject } = Promise.withResolvers<vscode.DebugAdapterDescriptor>();
+    const test = config.testLaunch === undefined ? undefined : testLaunches.get(config.testLaunch);
     let listening = false;
     let stderr = "";
     let timer: NodeJS.Timeout | undefined;
@@ -118,6 +162,7 @@ class GuestDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
         }, LISTEN_TIMEOUT_MS);
       },
       onLine: (line, isStderr) => {
+        if (!isStderr || !line.startsWith(METADATA_PREFIX)) test?.onLine(line, isStderr);
         if (!isStderr || listening) return true;
         if (!line.startsWith(METADATA_PREFIX)) {
           stderr += `${line}\n`;
@@ -137,22 +182,46 @@ class GuestDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
       },
       onCancel: () => {
         clearTimeout(timer);
+        test?.onClose(null);
         reject(new Error("The debug run was stopped before Elide opened its debugger port."));
       },
       onError: (e) => {
         clearTimeout(timer);
         this.sessions.delete(session.id);
+        test?.onClose(null);
         reject(e);
       },
       onClose: (code) => {
         clearTimeout(timer);
         this.sessions.delete(session.id);
+        test?.onClose(code);
         if (!listening) reject(new Error(stderr.trim() || `Elide exited with code ${code ?? "signal"} before its debugger listened.`));
       },
     });
+    if (test) test.cancel = run.cancel;
     run.terminal.show(true);
     return promise;
   }
+}
+
+/**
+ * Ends a debugged test run as soon as the user stops it. Elide reports the file it was made to abandon as failed, which
+ * says nothing about the test, so nothing printed after that reaches the Test Explorer.
+ */
+function trackTestStop(session: vscode.DebugSession): vscode.DebugAdapterTracker | undefined {
+  const test = testLaunches.get((session.configuration as GuestLaunchConfig).testLaunch ?? "");
+  if (!test) return undefined;
+  let finished = false;
+  return {
+    onDidSendMessage: (message: { event?: string }) => {
+      if (message.event === "terminated") finished = true;
+    },
+    onWillReceiveMessage: (message: { command?: string }) => {
+      if (finished || (message.command !== "disconnect" && message.command !== "terminate")) return;
+      test.onLine = () => {};
+      test.onClose(null);
+    },
+  };
 }
 
 /** Register the guest debugger: its configurations, its adapter, and ending Elide with the session. */
@@ -161,6 +230,7 @@ export function registerGuestDebug(context: vscode.ExtensionContext, workspace: 
   context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider(GUEST_DEBUG_TYPE, new GuestDebugConfigurationProvider(workspace)),
     vscode.debug.registerDebugAdapterDescriptorFactory(GUEST_DEBUG_TYPE, new GuestDebugAdapterFactory(sessions)),
+    vscode.debug.registerDebugAdapterTrackerFactory(GUEST_DEBUG_TYPE, { createDebugAdapterTracker: trackTestStop }),
     vscode.debug.onDidTerminateDebugSession((session) => {
       const child = sessions.get(session.id);
       if (child?.pid !== undefined) killProcessTree(child.pid, "SIGTERM");

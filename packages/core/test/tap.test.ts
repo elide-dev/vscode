@@ -10,6 +10,30 @@ function decode(lines: readonly string[], { flush = true }: { flush?: boolean } 
 }
 
 describe("TapParser", () => {
+  test("duplicate labels join to their own file and start even when the second test finishes first", () => {
+    const point = (number: number, start: number, file: string) => "# elide-test: " + JSON.stringify({
+      version: 1, number, start, file, engine: "js", name: "same", containers: [], status: "pass", filtered: false,
+    });
+    const results = decode([
+      "# start 1: same", "# start 2: same",
+      point(1, 2, "b.ts"), "ok 1 - same", point(2, 1, "a.ts"), "ok 2 - same",
+      point(5, 3, "wrong.ts"), "ok 3 - same", "# elide-test: {", "ok 4 - same",
+    ]).filter(e => e.kind === "result");
+    expect(results.map(r => [r.metadata?.file, r.metadata?.start])).toEqual([
+      ["b.ts", 2], ["a.ts", 1], [undefined, undefined], [undefined, undefined],
+    ]);
+  });
+
+  test("start metadata identifies a running test, and no Elide comment reads as output", () => {
+    const start = (n: number, member: string) => "# elide-test-start: " + JSON.stringify({
+      version: 1, start: n, engine: "js", name: "same", label: "same", file: "a.ts", member, containers: [], line: 3, column: 1,
+    });
+    const events = decode([start(1, "a"), "# start 1: same", start(9, "b"), "# start 2: same", "# elide-future: {}", "# elide-test-start: {", "# start 3: same"]);
+    expect(events.map(e => [e.kind, e.kind === "start" ? e.identity?.member : undefined])).toEqual([
+      ["start", "a"], ["start", undefined], ["start", undefined],
+    ]);
+  });
+
   test("decodes a passing run as it streams", () => {
     expect(
       decode([

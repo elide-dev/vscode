@@ -5,8 +5,12 @@ import path from "node:path";
 import {
   ElideCli,
   ElideCommandFailedError,
+  GUEST_TEST_EXCLUDE,
   TapParser,
   elideInvocationArgs,
+  guestLabel,
+  guestTestFilter,
+  isGuestTestFile,
   isPathUnder,
   jvmTestNamePattern,
   loadCoverage,
@@ -15,22 +19,30 @@ import {
   normalizePath,
   parseTapLabel,
   resolveElideDistribution,
+  scanGuestTests,
   scanJvmTestSource,
   type FileCoverageData,
+  type GuestTest,
   type ScannedTestClass,
   type TapDiagnostics,
   type TapEvent,
+  type TapIdentity,
+  type TapMetadata,
 } from "@elide/ide-core";
 import * as vscode from "vscode";
 import { configuredInvocation, readConfig } from "./config.js";
 import { launchWithJdwp, resolveAttachType } from "./debug.js";
+import { debugGuestTests } from "./guestDebug.js";
 import { isJetBrainsDebugger } from "./jetbrains.js";
 import type { ElideUi } from "./output.js";
 import type { ElideProject, ElideWorkspace } from "./projects.js";
 
 /** Test sources are scanned with a delay while the user types, so a keystroke does not re-parse the file. */
 const RESCAN_DEBOUNCE_MS = 300;
-const SOURCE_GLOB = "**/*.{kt,java}";
+const JVM_GLOB = "**/*.{kt,java}";
+const SOURCE_GLOB = "**/*.{kt,java,js,mjs,cjs,jsx,ts,mts,cts,tsx,py}";
+const GUEST_BOUNDARIES = ["elide.pkl", "package.json", "pom.xml", "requirements.txt", "pyproject.toml", "pyvenv.cfg"];
+const GUEST_GLOB = `**/{*.test.*,*.spec.*,*_test.*,*_spec.*,test_*.py,test/**,tests/**,__test__/**,__tests__/**,${GUEST_BOUNDARIES.join(",")}}`;
 const JVM_SOURCE = /\.(?:kt|java)$/;
 /** A stack frame in a failure's detail block: `at sample.MainTest.failing(MainTest.kt:15)`. */
 const DETAIL_LOCATION = /\((\w+\.(?:kt|java)):(\d+)\)/;
@@ -66,11 +78,13 @@ interface RunGroup {
   /** Nothing narrower than the project was selected: run the whole suite instead of a `-t` pattern. */
   wholeProject: boolean;
   targets: { binaryName: string; method?: string }[];
+  guestFile?: string;
+  guestTests?: GuestTest[];
   leaves: vscode.TestItem[];
 }
 
 /**
- * Test Explorer for JVM tests of Elide projects.
+ * Test Explorer for JVM and guest tests of Elide projects.
  *
  * Discovery is static: the test source roots of the project model are scanned for JUnit declarations, so the tree is
  * populated without compiling or running anything. A run shells out to `elide test --reporter=tap` and maps the TAP
@@ -81,6 +95,8 @@ export class ElideTestController implements vscode.Disposable {
   private readonly controller = vscode.tests.createTestController("elide", "Elide");
   private readonly subscriptions: vscode.Disposable[] = [];
   private readonly rescans = new Map<string, NodeJS.Timeout>();
+  private readonly guests = new WeakMap<vscode.TestItem, GuestTest>();
+  private readonly nestedRoots = new WeakMap<ElideProject, Set<string>>();
   /** Discovery is serialized: a refresh triggered while one runs waits for it instead of racing its item updates. */
   private queue: Promise<void> = Promise.resolve();
   /** Statement details of each published file, read back when the editor asks for them. */
@@ -166,9 +182,17 @@ export class ElideTestController implements vscode.Disposable {
     const item = this.projectItem(project);
     const files = new Set<string>();
     for (const dir of testDirs(project)) {
-      const found = await vscode.workspace.findFiles(new vscode.RelativePattern(vscode.Uri.file(dir), SOURCE_GLOB));
+      const found = await vscode.workspace.findFiles(new vscode.RelativePattern(vscode.Uri.file(dir), JVM_GLOB));
       for (const uri of found) files.add(uri.fsPath);
     }
+    const root = vscode.Uri.file(project.root);
+    const guests = await vscode.workspace.findFiles(new vscode.RelativePattern(root, GUEST_GLOB), GUEST_TEST_EXCLUDE);
+    const nested = new Set<string>();
+    for (const uri of guests) {
+      if (GUEST_BOUNDARIES.includes(path.basename(uri.fsPath))) nested.add(path.dirname(uri.fsPath));
+    }
+    this.nestedRoots.set(project, nested);
+    for (const uri of guests) if (this.isGuestSource(project, uri.fsPath)) files.add(uri.fsPath);
     // Full rebuild: items of files that were deleted or moved out of a test root go with it.
     item.children.replace([]);
     for (const file of [...files].sort()) await this.scan(item, project, vscode.Uri.file(file));
@@ -178,6 +202,12 @@ export class ElideTestController implements vscode.Disposable {
     const text = await readSource(uri);
     if (text === undefined) {
       deleteFileItems(projectItem, uri.fsPath);
+      return;
+    }
+    if (!JVM_SOURCE.test(uri.fsPath)) {
+      projectItem.children.delete(`f:${uri.fsPath}`);
+      const tests = scanGuestTests(text, uri.fsPath.endsWith(".py"));
+      for (const test of tests) this.guestItem(projectItem, uri, test);
       return;
     }
     const language = path.extname(uri.fsPath) === ".java" ? "java" : "kotlin";
@@ -203,10 +233,44 @@ export class ElideTestController implements vscode.Disposable {
     }
   }
 
+  private guestFileItem(project: vscode.TestItem, uri: vscode.Uri): vscode.TestItem {
+    const fileId = `f:${uri.fsPath}`;
+    let file = project.children.get(fileId);
+    if (!file) {
+      file = this.controller.createTestItem(fileId, path.relative(project.id.slice(2), uri.fsPath), uri);
+      project.children.add(file);
+    }
+    return file;
+  }
+
+  private guestItem(project: vscode.TestItem, uri: vscode.Uri, test: GuestTest): vscode.TestItem {
+    const file = this.guestFileItem(project, uri);
+    const id = `g:${JSON.stringify([uri.fsPath, ...test.containers, test.name])}`;
+    const existing = file.children.get(id);
+    if (existing) return existing;
+    const item = this.controller.createTestItem(id, guestLabel(test), uri);
+    if (test.line !== undefined) item.range = new vscode.Range(test.line, 0, test.line, 0);
+    this.guests.set(item, test);
+    file.children.add(item);
+    return item;
+  }
+
+  private isGuestSource(project: ElideProject, file: string): boolean {
+    if (!isGuestTestFile(path.relative(project.root, file))) return false;
+    const nested = this.nestedRoots.get(project);
+    if (nested?.size) {
+      for (let dir = path.dirname(file); dir !== project.root && dir !== path.dirname(dir); dir = path.dirname(dir)) {
+        if (nested.has(dir)) return false;
+      }
+    }
+    return this.workspace.projectFor(file) === project;
+  }
+
   private scheduleRescan(uri: vscode.Uri): void {
-    if (uri.scheme !== "file" || !JVM_SOURCE.test(uri.fsPath)) return;
-    const project = this.testProjectFor(uri);
-    if (!project) return;
+    if (uri.scheme !== "file") return;
+    const jvm = JVM_SOURCE.test(uri.fsPath);
+    const project = jvm ? this.testProjectFor(uri) : this.workspace.projectFor(uri.fsPath);
+    if (!project || (!jvm && !this.isGuestSource(project, uri.fsPath))) return;
     const key = uri.fsPath;
     clearTimeout(this.rescans.get(key));
     this.rescans.set(
@@ -220,8 +284,12 @@ export class ElideTestController implements vscode.Disposable {
   }
 
   private forget(uri: vscode.Uri): void {
-    if (!JVM_SOURCE.test(uri.fsPath)) return;
-    for (const [, item] of this.controller.items) deleteFileItems(item, uri.fsPath);
+    clearTimeout(this.rescans.get(uri.fsPath));
+    this.rescans.delete(uri.fsPath);
+    for (const [, item] of this.controller.items) {
+      if (JVM_SOURCE.test(uri.fsPath)) deleteFileItems(item, uri.fsPath);
+      else item.children.delete(`f:${uri.fsPath}`);
+    }
   }
 
   /**
@@ -294,10 +362,38 @@ export class ElideTestController implements vscode.Disposable {
       if (target) group.targets.push(target);
       collectLeaves(item, excluded, group.leaves);
     }
-    // Nothing narrower than a project item resolved to a `-t` target (e.g. only a dynamic label item was selected).
-    for (const group of groups.values()) if (group.targets.length === 0) group.wholeProject = true;
     this.absorbMembers(groups, excluded);
-    return [...groups.values()];
+    const runs: RunGroup[] = [];
+    const debug = request.profile?.kind === vscode.TestRunProfileKind.Debug;
+    for (const group of groups.values()) {
+      // The guest debugger takes one file at a time; only a project with JVM tests is debugged whole, over JDWP.
+      const guestOnly = group.leaves.length > 0 && group.leaves.every((leaf) => this.guests.has(leaf));
+      if (group.wholeProject && !(debug && guestOnly)) {
+        runs.push(group);
+        continue;
+      }
+      const files = new Map<string, RunGroup>();
+      const other: vscode.TestItem[] = [];
+      for (const leaf of new Set(group.leaves)) {
+        const test = this.guests.get(leaf);
+        if (!test || !leaf.uri) {
+          other.push(leaf);
+          continue;
+        }
+        const file = leaf.uri.fsPath;
+        let part = files.get(file);
+        if (!part) {
+          const wholeFile = leaf.parent && selected.includes(leaf.parent) && !reachesExcluded(leaf.parent, excluded);
+          part = { ...group, wholeProject: false, targets: [], guestFile: file, guestTests: wholeFile ? undefined : [], leaves: [] };
+          files.set(file, part);
+        }
+        part.leaves.push(leaf);
+        part.guestTests?.push(test);
+      }
+      if (other.length || group.targets.length) runs.push({ ...group, leaves: other });
+      runs.push(...files.values());
+    }
+    return runs;
   }
 
   /**
@@ -320,7 +416,7 @@ export class ElideTestController implements vscode.Disposable {
         group.wholeProject = false;
         group.targets = [];
         includedTargets(group.projectItem, excluded, group.targets);
-        if (group.targets.length === 0) groups.delete(group.projectItem.id);
+        if (!group.leaves.length && !group.targets.length) groups.delete(group.projectItem.id);
         for (const memberItem of memberItems) {
           if (groups.has(memberItem.id) || excluded.has(memberItem.id)) continue;
           const project = this.workspace.projectAt(memberItem.id.slice(2));
@@ -365,14 +461,27 @@ export class ElideTestController implements vscode.Disposable {
     }
 
     const pattern = group.wholeProject ? undefined : jvmTestNamePattern(group.targets);
+    if (!group.wholeProject && !pattern && !group.guestFile) {
+      const message = new vscode.TestMessage("Cannot identify this test. Select its source file or refresh the test tree.");
+      for (const leaf of leaves) this.settle(run, summary, "errored", leaf, message);
+      return;
+    }
     const coverage = request.profile?.kind === vscode.TestRunProfileKind.Coverage;
     // `elide.flags` and `elide.test.options` apply here too, except for the reporter: this run parses TAP. Unless the
     // settings choose reports, the run writes the ones a failure can be replayed from (Elide: Replay Test Failure).
     const configured = configuredInvocation(settings, "test");
     const chosen = configured.options && ("report" in configured.options || "no-report" in configured.options);
+    const filter: Record<string, string> = group.guestFile && group.guestTests ? guestTestFilter(group.guestFile, group.guestTests) : {};
+    const where = configured.options?.where;
+    if (filter.where && typeof where === "string" && where) filter.where = `(${where}) && (${filter.where})`;
     const invocation = mergeElideInvocationOptions(configured, {
-      options: { ...(pattern ? { "test-name-pattern": pattern } : {}), reporter: "tap", ...(chosen ? {} : { report: "html,junit,json" }), ...(coverage ? { coverage: true } : {}) },
-      ...(coverageFile ? { env: { ELIDE_COVERAGE_REPORT: coverageFile } } : {}),
+      ...(group.guestFile ? { args: [group.guestFile] } : {}),
+      options: {
+        ...(pattern ? { "test-name-pattern": pattern } : {}),
+        ...filter,
+        reporter: "tap", ...(chosen ? {} : { report: "html,junit,json" }), ...(coverage ? { coverage: true } : {}),
+      },
+      env: { ELIDE_TEST_METADATA: "1", ...(coverageFile ? { ELIDE_COVERAGE_REPORT: coverageFile } : {}) },
     });
     const argv = elideInvocationArgs("test", invocation);
     this.ui.log(`test: ${dist.bin} ${argv.join(" ")} (cwd ${project.root})`);
@@ -385,17 +494,24 @@ export class ElideTestController implements vscode.Disposable {
       for (let current: vscode.TestItem | undefined = item; current; current = current.parent) if (excluded.has(current.id)) return true;
       return false;
     };
-    const byNumber = new Map<number, vscode.TestItem>();
-    /** Items a start event announced, per label, consumed in settle order by the matching result. */
-    const started = new Map<string, vscode.TestItem[]>();
+    // Older CLIs announce starts without a file. Defer ambiguous output until the result names the file and start id.
+    const byNumber = new Map<number, { label: string; item?: vscode.TestItem; output?: string[] }>();
+    const byLabel = new Map<string, vscode.TestItem | undefined>();
+    for (const leaf of leaves) {
+      if (this.guests.has(leaf)) byLabel.set(leaf.label, byLabel.has(leaf.label) ? undefined : leaf);
+    }
     /** How many invocations of one item this run has seen; a parameterized test reports the same label repeatedly. */
     const invocations = new Map<string, number>();
     const stderrTail: string[] = [];
+    let missingPython: string | undefined;
     let sawResult = false;
     let sawFailure = false;
 
-    const claim = (label: string): vscode.TestItem => {
-      const base = this.matchLabel(index, projectItem, project.root, label, selectedIds);
+    const claim = (label: string, metadata?: TapMetadata): vscode.TestItem => {
+      const guest = metadata && isGuestEngine(metadata)
+        ? this.guestResult(group, metadata)
+        : !metadata ? byLabel.get(label) : undefined;
+      const base = guest ?? this.matchLabel(index, projectItem, project.root, label, selectedIds);
       const seen = (invocations.get(base.id) ?? 0) + 1;
       invocations.set(base.id, seen);
       // A test template's invocations (`MyTest > param(int) > [1] 1`) are each a test under their method.
@@ -410,6 +526,8 @@ export class ElideTestController implements vscode.Disposable {
       }
       const invocation = this.controller.createTestItem(id, name, base.uri);
       invocation.range = base.range;
+      const test = this.guests.get(base);
+      if (test) this.guests.set(invocation, test);
       base.children.add(invocation);
       return invocation;
     };
@@ -417,28 +535,47 @@ export class ElideTestController implements vscode.Disposable {
     const parser = new TapParser((event: TapEvent) => {
       switch (event.kind) {
         case "start": {
-          const item = claim(event.label);
-          byNumber.set(event.n, item);
-          const queue = started.get(event.label);
-          if (queue) queue.push(item);
-          else started.set(event.label, [item]);
-          if (!isExcluded(item)) run.started(item);
+          const guest = event.identity && isGuestEngine(event.identity) ? this.guestResult(group, event.identity) : undefined;
+          const item = guest ?? (byLabel.has(event.label) ? byLabel.get(event.label) : this.matchJvm(index, event.label, selectedIds));
+          byNumber.set(event.n, { label: event.label, item });
+          // A test the filter rejects is announced too, and its result is dropped: it must not be left running.
+          const requested = !guest || group.wholeProject || (group.guestFile !== undefined && !group.guestTests) || selectedIds.has(guest.id);
+          if (item && requested && !isExcluded(item)) run.started(item);
           return;
         }
-        case "output":
-          run.appendOutput(terminalText(event.text), undefined, event.n === undefined ? undefined : byNumber.get(event.n));
+        case "output": {
+          const start = event.n === undefined ? undefined : byNumber.get(event.n);
+          if (start && !start.item) (start.output ??= []).push(terminalText(event.text));
+          else run.appendOutput(terminalText(event.text), undefined, start?.item);
           return;
+        }
         case "result": {
+          let n = event.metadata?.start;
+          if (n === undefined) {
+            // Older CLIs only emit labels. The first unsettled matching start is the best available join.
+            for (const [id, pending] of byNumber) {
+              if (pending.label === event.label) {
+                n = id;
+                break;
+              }
+            }
+          }
+          const start = n === undefined ? undefined : byNumber.get(n);
+          if (n !== undefined) byNumber.delete(n);
+          if (event.metadata?.filtered && !group.wholeProject) return;
           sawResult = true;
-          const item = started.get(event.label)?.shift() ?? claim(event.label);
+          const item = claim(event.label, event.metadata);
           if (isExcluded(item)) return;
+          if (start && start.item !== item) run.started(item);
+          if (start?.output) run.appendOutput(start.output.join(""), undefined, item);
           const skip = event.directive?.type === "skip";
           const todo = event.directive?.type === "todo";
+          if (event.directive?.reason) run.appendOutput(terminalText(`${item.label}: ${event.directive.reason}`), undefined, item);
           if (skip || (todo && !event.ok)) this.settle(run, summary, "skipped", item);
           else if (event.ok) this.settle(run, summary, "passed", item);
           else {
             sawFailure = true;
-            this.settle(run, summary, "failed", item, failureMessage(event.diagnostics, item));
+            this.settle(run, summary, event.metadata?.status === "error" ? "errored" : "failed", item, failureMessage(event.diagnostics, item));
           }
           return;
         }
@@ -457,6 +594,7 @@ export class ElideTestController implements vscode.Disposable {
         return;
       }
       this.ui.log(`  ${line}`);
+      if (line.includes("elide setup python")) missingPython = line;
       run.appendOutput(terminalText(line));
       stderrTail.push(line);
       if (stderrTail.length > STDERR_TAIL_LINES) stderrTail.shift();
@@ -466,7 +604,25 @@ export class ElideTestController implements vscode.Disposable {
     // Report mtimes can be truncated to the second; anything older than the run belongs to an earlier one.
     const startedAt = Math.floor(Date.now() / 1000) * 1000;
     let failure: string | undefined;
-    if (debug) {
+    let stopped = false;
+    if (debug && group.guestFile) {
+      // `elide test --debugger=dap` runs Python tests without a debugger and says nothing.
+      if (group.guestFile.endsWith(".py")) {
+        const message = new vscode.TestMessage("Elide cannot debug Python tests yet. Run the test instead, or debug a Python program with Elide: Debug File.");
+        for (const leaf of leaves) this.settle(run, summary, "errored", leaf, message);
+        return;
+      }
+      const [, ...elideArgs] = elideInvocationArgs("test", { ...invocation, args: [] });
+      const code = await debugGuestTests(
+        project.folder,
+        { file: group.guestFile, cwd: project.root, elideArgs, env: invocation.env ?? {} },
+        run,
+        onLine,
+        token,
+      );
+      stopped = code === null;
+      if (code) failure = stderrTail.join("\n") || `elide test exited with ${code}`;
+    } else if (debug) {
       const attachType = await resolveAttachType(settings, project.folder, this.workspace);
       if (!attachType) {
         run.appendOutput(terminalText("No JVM debugger available; see elide.debug.adapter"));
@@ -492,6 +648,7 @@ export class ElideTestController implements vscode.Disposable {
       const cancel = token.onCancellationRequested(() => session.cancel());
       try {
         const code = await session.exit;
+        stopped = code === null;
         if (code !== 0 && code !== null) failure = stderrTail.join("\n") || `elide test exited with ${code}`;
       } finally {
         cancel.dispose();
@@ -514,6 +671,17 @@ export class ElideTestController implements vscode.Disposable {
     }
 
     parser.end();
+    for (const start of byNumber.values()) if (start.output) run.appendOutput(start.output.join(""));
+    if (!sawResult && !failure && !stopped && leaves.length) {
+      const help = leaves.some((item) => item.uri?.fsPath.endsWith(".py"))
+        ? " Check Python support (elide setup python) and install pytest for function-based tests." : "";
+      failure = [`No tests ran.${help}`, ...stderrTail].join("\n");
+    }
+    if (missingPython && sawResult && !token.isCancellationRequested) {
+      for (const leaf of leaves) {
+        if (leaf.uri?.fsPath.endsWith(".py")) this.settle(run, summary, "errored", leaf, new vscode.TestMessage(missingPython));
+      }
+    }
     if (coverage && !token.isCancellationRequested) await this.publishCoverage(run, group, startedAt, summary, coverageFile);
     if (token.isCancellationRequested || failure === undefined) return;
     // Run-level failures (including coverage minimums) must not turn an all-passing TAP stream green.
@@ -523,6 +691,7 @@ export class ElideTestController implements vscode.Disposable {
       return;
     }
     const message = new vscode.TestMessage(failure);
+    if (!leaves.length) this.settle(run, summary, "errored", projectItem, message);
     for (const leaf of leaves) this.settle(run, summary, "errored", leaf, message);
   }
 
@@ -591,6 +760,35 @@ export class ElideTestController implements vscode.Disposable {
     summary?.[outcome].push(item.id);
   }
 
+  private guestResult(group: RunGroup, identity: TapIdentity): vscode.TestItem | undefined {
+    if (!identity.file) return undefined;
+    let owner: vscode.TestItem | undefined;
+    let root = group.project.root;
+    if (identity.member !== undefined) {
+      root = path.resolve(root, identity.member);
+      owner = group.coveredItems.find((item) => normalizePath(item.id.slice(2)) === normalizePath(root));
+    } else {
+      // Older CLIs do not name the member, and its relative path can occur in several. Never guess which one it is.
+      for (const project of group.coveredItems) {
+        if (!project.children.get(`f:${path.resolve(project.id.slice(2), identity.file)}`)) continue;
+        if (owner) return undefined;
+        owner = project;
+      }
+      if (owner) root = owner.id.slice(2);
+    }
+    const file = path.resolve(root, identity.file);
+    if (!isPathUnder(normalizePath(file), normalizePath(root)) || !/\.(?:[cm]?[jt]s|[jt]sx|py)$/.test(file)) return undefined;
+    // A file that crashed or could not run is reported as a test of its own name.
+    if (identity.containers.length === 0 && (identity.name === identity.file || identity.name === path.basename(file))) {
+      return this.guestFileItem(owner ?? group.projectItem, vscode.Uri.file(file));
+    }
+    return this.guestItem(owner ?? group.projectItem, vscode.Uri.file(file), {
+      name: identity.name,
+      containers: identity.containers,
+      ...(identity.line === undefined ? {} : { line: identity.line - 1 }),
+    });
+  }
+
   /**
    * Find the item a TAP label names.
    *
@@ -606,6 +804,18 @@ export class ElideTestController implements vscode.Disposable {
     label: string,
     selected: ReadonlySet<string>,
   ): vscode.TestItem {
+    const method = this.matchJvm(index, label, selected);
+    if (method) return method;
+    const id = `t:${root}:${label}`;
+    const existing = projectItem.children.get(id);
+    if (existing) return existing;
+    const dynamic = this.controller.createTestItem(id, label);
+    projectItem.children.add(dynamic);
+    return dynamic;
+  }
+
+  private matchJvm(index: Map<string, vscode.TestItem>, label: string, selected: ReadonlySet<string>): vscode.TestItem | undefined {
+    if (index.size === 0) return undefined;
     const { containers, name } = parseTapLabel(label);
     const exact = methodOf(index.get(containers.join("$")), name);
     if (exact) return exact;
@@ -619,16 +829,12 @@ export class ElideTestController implements vscode.Disposable {
     const preferred = candidates.filter((c) => selected.has(c.id));
     const pool = preferred.length > 0 ? preferred : candidates;
     if (pool.length > 1) this.ui.log(`ambiguous test label: ${label}`);
-    const picked = pool[0];
-    if (picked) return picked;
-
-    const id = `t:${root}:${label}`;
-    const existing = projectItem.children.get(id);
-    if (existing) return existing;
-    const dynamic = this.controller.createTestItem(id, label);
-    projectItem.children.add(dynamic);
-    return dynamic;
+    return pool[0];
   }
+}
+
+function isGuestEngine(identity: TapIdentity): boolean {
+  return identity.engine === "js" || identity.engine === "python";
 }
 
 /** Absolute test source roots of a synced project. */
@@ -778,6 +984,17 @@ function failureMessage(diagnostics: TapDiagnostics | undefined, item: vscode.Te
   if (!uri) return message;
   // The first frame naming this item's own file is where the assertion failed.
   const base = path.basename(uri.fsPath);
+  if (!JVM_SOURCE.test(uri.fsPath)) {
+    if (item.range) message.location = new vscode.Location(uri, item.range);
+    for (const line of detail) {
+      const frame = /(?:\(|\s+at\s+)([^()]+):(\d+):(\d+)\)?\s*$/.exec(line) ?? /File "([^"]+)", line (\d+)/.exec(line);
+      if (!frame || path.basename(frame[1]!) !== base) continue;
+      if (path.isAbsolute(frame[1]!) && normalizePath(frame[1]!) !== normalizePath(uri.fsPath)) continue;
+      message.location = new vscode.Location(uri, new vscode.Position(Math.max(0, Number(frame[2]) - 1), Math.max(0, Number(frame[3] ?? 1) - 1)));
+      if (!base.endsWith(".py")) break;
+    }
+    return message;
+  }
   for (const line of detail) {
     const frame = DETAIL_LOCATION.exec(line);
     if (frame?.[1] !== base) continue;
