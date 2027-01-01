@@ -215,9 +215,9 @@ positions it in the editor. A label that matches no discovered item is added und
 never dropped; a run that reports no result at all (a pattern matching nothing, a compile error) marks the selected
 tests errored with the CLI's stderr.
 
-**Debug** on a JavaScript or TypeScript test runs its file under `elide test --debugger=dap` with the same selection, one
-file at a time, and reports the results. Elide does not debug Python tests. Step Back is available for programs, not
-tests.
+**Debug** on a JavaScript, TypeScript or Python test runs its file under `elide test --debugger=dap` with the same
+selection, one file at a time, and reports the results. Elide 1.7.0-rc.4 and older cannot debug Python tests. Step Back
+is available for programs, not tests.
 
 On JUnit tests **Debug** runs the same command with a bare `--debugger` and attaches `elide.debug.adapter` once the JDWP
 agent announces itself. That flag takes no address on `elide test`: the agent always binds 5005, so one debug run at
