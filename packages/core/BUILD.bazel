@@ -28,6 +28,7 @@ ts_project(
         "src/elide.ts",
         "src/environment.ts",
         "src/errors.ts",
+        "src/guestTests.ts",
         "src/index.ts",
         "src/init.ts",
         "src/installs.ts",

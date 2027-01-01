@@ -201,8 +201,14 @@ JUnit tests in the **test** source roots of a synced project appear in the **Tes
 populated without compiling or running anything, and it follows edits — saved or not — through a file watcher and the
 open editor's buffer. Like the code lenses, the scan is regex-based, so exotic declarations are missed.
 
-A run executes `elide test --reporter=tap` in the project root, adding `--test-name-pattern=<pattern>` whenever the
-selection is narrower than the whole project (the JVM engine full-matches that pattern against `pkg.Class#method`,
+JavaScript and TypeScript tests (`test` or `it` with literal names) and Python `test_*` functions and methods
+appear under their source files. Run a file or select individual tests. The extension passes the file path and
+matches JS suite names and test names with `--where`, or Python names with `--test-name-pattern`. Selecting tests
+across files runs each file separately. Tests with computed names can appear after a run. Python functions require
+pytest in the project environment; `unittest.TestCase` methods do not.
+
+A run executes `elide test --reporter=tap` in the project root, adding `--test-name-pattern=<pattern>` for selected
+JUnit tests (the JVM engine full-matches that pattern against `pkg.Class#method`,
 with `$` separating nested classes). `elide.flags` and `elide.test.options` apply here too, except for `reporter`,
 which stays `tap` because this run parses that stream. Results are reported as the TAP stream settles: a failure's
 `message` and `detail` block become the test's message, and the first stack frame naming the test's own file
@@ -210,7 +216,11 @@ positions it in the editor. A label that matches no discovered item is added und
 never dropped; a run that reports no result at all (a pattern matching nothing, a compile error) marks the selected
 tests errored with the CLI's stderr.
 
-The **Debug** profile runs the same command with a bare `--debugger` and attaches `elide.debug.adapter` once the JDWP
+**Debug** on a JavaScript, TypeScript or Python test runs its file under `elide test --debugger=dap` with the same
+selection, one file at a time, and reports the results. Elide 1.7.0-rc.4 and older cannot debug Python tests. Step Back
+is available for programs, not tests.
+
+On JUnit tests **Debug** runs the same command with a bare `--debugger` and attaches `elide.debug.adapter` once the JDWP
 agent announces itself. That flag takes no address on `elide test`: the agent always binds 5005, so one debug run at
 a time.
 

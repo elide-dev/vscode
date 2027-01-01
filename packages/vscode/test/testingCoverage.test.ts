@@ -129,6 +129,7 @@ function runScenario(scenario: Scenario): void {
         textDocuments: [],
         fs: { readFile: async (uri) => fs.promises.readFile(uri.fsPath) },
         findFiles: async (pattern) => {
+          if (pattern.base.fsPath === root) return [];
           assert.equal(pattern.base.fsPath, path.join(root, "src"));
           assert.ok(fs.statSync(file).isFile());
           return [{ fsPath: file, scheme: "file" }];
@@ -142,6 +143,7 @@ function runScenario(scenario: Scenario): void {
       configuredInvocation: () => scenario === "gate" ? { env: { ELIDE_COVERAGE_REPORT: path.join(root, "must-not-be-used.json") } } : {},
     }));
     mock.module(source + "debug.js", () => ({ launchWithJdwp() {}, resolveAttachType() {} }));
+    mock.module(source + "guestDebug.js", () => ({ debugGuestTests() {}, PYTHON_TESTS_UNSUPPORTED: "" }));
     mock.module(source + "jetbrains.js", () => ({ isJetBrainsDebugger: () => false }));
     const invocation = () => JSON.parse(fs.readFileSync(path.join(root, "invocation.json"), "utf8"));
     const assertCleaned = (artifact) => {
