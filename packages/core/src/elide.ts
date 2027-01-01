@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { realpathSync, statSync } from "node:fs";
+import { readFile, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +36,6 @@ export interface ResolveElideOptions {
 export const ELIDE_BINARY_NAME = "elide";
 export const MANIFEST_NAME = "elide.pkl";
 export const OUTPUT_DIR = ".dev";
-export const DEPENDENCIES_DIR = "dependencies";
 const LOCKFILE_PREFIX = "elide.lock";
 const LOCKFILE_EXTENSION = ".bin";
 
@@ -438,10 +437,14 @@ export class ElideCli {
    * `elide install`. Omitting `with` keeps the CLI default, which downloads sources *and* javadoc for every declared
    * Maven package; a `with` array pins the set exactly ({@link installClassifierOptions}), so `[]` installs classes
    * only and `["sources"]` skips the javadoc download. Elide's own toolchain jars (kotlin-stdlib, kotlin-test, JUnit)
-   * are published without classifiers either way.
+   * are published without classifiers either way. `ecosystems` limits the install to those named.
    */
-  async install(opts: RunOptions & { with?: readonly string[] } = {}): Promise<void> {
-    await this.run(elideInvocationArgs("install", { flags: this.flags, ...(opts.with ? { options: installClassifierOptions(opts.with) } : {}) }), opts);
+  async install(opts: RunOptions & { with?: readonly string[]; ecosystems?: readonly string[] } = {}): Promise<void> {
+    const options = {
+      ...(opts.with ? installClassifierOptions(opts.with) : {}),
+      ...(opts.ecosystems ? { ecosystems: opts.ecosystems.join(",") } : {}),
+    };
+    await this.run(elideInvocationArgs("install", { flags: this.flags, options }), opts);
   }
 
   /**
@@ -511,6 +514,10 @@ export function isLockfileName(fileName: string): boolean {
   return fileName.startsWith(LOCKFILE_PREFIX) && fileName.endsWith(LOCKFILE_EXTENSION);
 }
 
+/** Lockfiles of the npm and PyPI packages of a project, which live beside its manifest. */
+export const PACKAGE_LOCKFILE_GLOB = "{aube-lock.yaml,pnpm-lock.yaml,package-lock.json,npm-shrinkwrap.json,yarn.lock,bun.lock,bun.lockb,pylock*.toml}";
+const PACKAGE_LOCKFILE = /^(?:aube-lock\.yaml|pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|pylock.*\.toml)$/;
+
 /** Whether `p` is a strict descendant of directory `dir`; both are resolved and compared as normalized paths. */
 export function isNestedUnder(p: string, dir: string): boolean {
   const child = normalizePath(path.resolve(p));
@@ -556,7 +563,8 @@ export async function lockfilesIn(projectRoot: string): Promise<string[]> {
 }
 
 /**
- * Digest of the dependency set `projectRoot` currently resolves to: the content of every `.dev/elide.lock*.bin`.
+ * Digest of the dependency set `projectRoot` currently resolves to: the content of every `.dev/elide.lock*.bin` and
+ * of the npm and PyPI lockfiles beside its manifest.
  *
  * Every `elide` invocation rewrites its lockfile, so `run`, `test` and `build` bump the file's mtime without
  * changing a byte. Only a different digest means a project model resolved earlier describes other dependencies.
@@ -564,7 +572,8 @@ export async function lockfilesIn(projectRoot: string): Promise<string[]> {
  */
 export async function lockfileDigest(projectRoot: string): Promise<string> {
   const hash = createHash("sha256");
-  for (const file of await lockfilesIn(projectRoot)) {
+  const beside = (await readdir(projectRoot).catch(() => [])).filter((name) => PACKAGE_LOCKFILE.test(name)).sort();
+  for (const file of [...await lockfilesIn(projectRoot), ...beside.map((name) => path.join(projectRoot, name))]) {
     hash.update(path.basename(file));
     try {
       hash.update(await readFile(file));
@@ -573,42 +582,6 @@ export async function lockfileDigest(projectRoot: string): Promise<string> {
     }
   }
   return hash.digest("hex");
-}
-
-/**
- * Whether installed dependencies can be trusted without `elide install`: `.dev/dependencies` exists and the
- * newest `.dev/elide.lock*.bin` is at least as recent as every manifest in `manifestPaths` and every local Pkl module
- * they amend, extend or import, such as a shared `versions.pkl`.
- *
- * A workspace resolves into its root's repository and records one lockfile there, so the manifests of its members
- * count as well, although each member has a `.dev` of its own.
- */
-export async function isLockfileCurrent(
-  projectRoot: string,
-  manifestPaths: readonly string[] = [path.join(projectRoot, MANIFEST_NAME)],
-): Promise<boolean> {
-  if (!existsSync(path.join(projectRoot, OUTPUT_DIR, DEPENDENCIES_DIR))) return false;
-  let newest = -Infinity;
-  for (const file of await lockfilesIn(projectRoot)) {
-    try {
-      const s = await stat(file);
-      if (s.isFile()) newest = Math.max(newest, s.mtimeMs);
-    } catch {
-      // ignore
-    }
-  }
-  if (newest === -Infinity) return false;
-  try {
-    for (const manifestPath of manifestPaths) if ((await stat(manifestPath)).mtimeMs > newest) return false;
-  } catch {
-    return false;
-  }
-  for (const module of await importedModules(manifestPaths)) {
-    // A module that is gone fails the manifest importing it, which the CLI reports; it is no reason to install.
-    const modified = await stat(module).then((s) => s.mtimeMs, () => -Infinity);
-    if (modified > newest) return false;
-  }
-  return true;
 }
 
 /**

@@ -35,6 +35,24 @@ describe("projectModules", () => {
     );
   });
 
+  test("files npm and PyPI requirements are spread over count, those beside a manifest have a watcher already", async () => {
+    const at = checkout({
+      "app/elide.pkl": "",
+      "app/requirements.txt": "-r deps/base.txt\n",
+      "app/deps/base.txt": "six\n",
+      "app/package.json": `{"workspaces":["web/*"]}`,
+      "app/web/ui/package.json": "{}",
+      "app/node_modules/is-odd/package.json": "{}",
+      "app/lib/elide.pkl": "",
+      "app/lib/package.json": "{}",
+    });
+    const modules = await projectModules([
+      { root: at("app"), manifestPath: at("app/elide.pkl") },
+      { root: at("app/lib"), manifestPath: at("app/lib/elide.pkl"), workspaceRoot: at("app") },
+    ]);
+    expect(modules.get(at("app"))?.sort()).toEqual([at("app/deps/base.txt"), at("app/web/ui/package.json")]);
+  });
+
   test("a module is dropped once the import is removed", async () => {
     const at = checkout({
       "app/elide.pkl": `amends "elide:project.pkl"\nimport "versions.pkl"\n`,
