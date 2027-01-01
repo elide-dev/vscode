@@ -269,6 +269,16 @@ function registerWatchers(context: vscode.ExtensionContext, workspace: ElideWork
     if (workspace.projectsIn(project.folder).length > 0) void workspace.syncFolder(project.folder, "project-removed");
   });
 
+  // What `elide install` reads npm and PyPI dependencies from when a project has them, beside its manifest.
+  const requirements = vscode.workspace.createFileSystemWatcher("**/{package.json,pyproject.toml,requirements.txt}");
+  const onRequirements = (uri: vscode.Uri) => {
+    const project = ownerOf(uri, (p) => path.dirname(p));
+    if (project) onStale(project.folder, path.basename(uri.fsPath), uri.fsPath);
+  };
+  requirements.onDidChange(onRequirements);
+  requirements.onDidCreate(onRequirements);
+  requirements.onDidDelete(onRequirements);
+
   const lockfiles = vscode.workspace.createFileSystemWatcher("**/.dev/elide.lock*");
   const onLock = (uri: vscode.Uri) => {
     if (!isLockfileName(path.basename(uri.fsPath))) return;
@@ -343,6 +353,7 @@ function registerWatchers(context: vscode.ExtensionContext, workspace: ElideWork
 
   context.subscriptions.push(
     manifests,
+    requirements,
     lockfiles,
     trees,
     pins,

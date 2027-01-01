@@ -266,7 +266,7 @@ try {
     assert.equal(workspace.lastError(app as never), offline.message, "the sync reports the install's own failure");
     assert.equal(operations().at(-1)?.state, "failed");
 
-    // A release that predates the flags installs with its defaults, forced as the first attempt was.
+    // A release that predates the flags installs with its defaults.
     builds.length = 0;
     const unknown = new core.ElideCommandFailedError(["install", "--slim", "--with=sources"], 2, "Unknown options: '--slim', '--with=sources'");
     build = async (projectRoot, options) => {
@@ -274,7 +274,7 @@ try {
       return [model(projectRoot)];
     };
     await workspace.syncFolder(app as never, "manual");
-    assert.deepEqual(builds.map(({ options }) => [options.installWith, options.forceInstall]), [[["sources"], true], [undefined, true]]);
+    assert.deepEqual(builds.map(({ options }) => options.installWith), [["sources"], undefined]);
     assert.equal(workspace.lastError(app as never), undefined);
   } else if (scenario === "member-manifest") {
     const folder = await openFolder("ws", [".", "app", "lib"]);

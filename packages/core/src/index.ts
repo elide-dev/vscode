@@ -2,7 +2,6 @@ export * from "./errors.js";
 export * from "./capabilities.js";
 export * from "./environment.js";
 export {
-  DEPENDENCIES_DIR,
   ElideCli,
   LineSplitter,
   MANIFEST_NAME,
@@ -11,7 +10,6 @@ export {
   distributionAt,
   forgetCapabilities,
   importedModules,
-  isLockfileCurrent,
   isLockfileName,
   isNestedUnder,
   killProcessTree,

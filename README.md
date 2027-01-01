@@ -597,7 +597,7 @@ standalone `tsc` build. They do not install Node.js types or change the project'
 | `elide.home` | `""` | Distribution root containing `bin/elide`. |
 | `elide.jdk.home` | `""` | JDK for symbol resolution; else `jvm.javaHome`, `$JAVA_HOME`, installed JDKs matching `jvm.target`. |
 | `elide.sync.onStartup` | `true` | Sync when the workspace opens. |
-| `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl` changes, or when the lockfile's resolved dependencies do. Lockfile writes with unchanged content are ignored; current Elide preserves the file when its records have not changed. |
+| `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl`, `package.json`, `pyproject.toml` or `requirements.txt` changes, or when the lockfile's resolved dependencies do. Lockfile writes with unchanged content are ignored; current Elide preserves the file when its records have not changed. |
 | `elide.kotlinLsp.writeWorkspaceJson` | `true` | Write `<folder>/workspace.json` for the JetBrains server; never for a Komodo folder. |
 | `elide.kotlinLsp.server` | `"jetbrains"` | `komodo` (experimental): native Kotlin services; requires an explicit bundle or a CLI with managed Komodo commands. |
 | `elide.kotlinLsp.komodo.path`, `.pluginDirectory`, `.javaHome`, `.maxHeap` | `""` | Overrides for executable, compiler plugins, JDK inputs and heap. Empty requires Elide's managed-resolution command. |

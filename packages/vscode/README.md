@@ -192,7 +192,7 @@ Build/sync need an Elide distribution supporting build extensions, selected with
 | `elide.home` | `""` | Distribution root containing `bin/elide`. |
 | `elide.jdk.home` | `""` | JDK for symbol resolution; else the runnable JDK `elide toolchain list` reports, `jvm.javaHome`, `$JAVA_HOME`, installed JDKs matching `jvm.target`. |
 | `elide.sync.onStartup` | `true` | Sync when the workspace opens, or when the folder is added to it. |
-| `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl`, a local Pkl module it imports, amends or extends, or the lockfile changes. |
+| `elide.sync.onManifestChange` | `"prompt"` | `always` / `prompt` / `never` when `elide.pkl`, a local Pkl module it imports, amends or extends, `package.json`, `pyproject.toml`, `requirements.txt` or the lockfile changes. |
 | `elide.sync.showProgressNotification` | `true` | Show a notification with the step in progress and a Cancel button while a sync runs for more than two seconds. |
 | `elide.kotlinLsp.writeWorkspaceJson` | `true` | Write `<folder>/workspace.json` for the JetBrains server; never for a Komodo folder. |
 | `elide.kotlinLsp.server` | `"jetbrains"` | `komodo` (experimental) replaces the JetBrains server for the folder with Komodo's native language server. See below. |

@@ -408,7 +408,7 @@ describe("buildProjectModels", () => {
     expect(installedIn()).toEqual([ws]);
   });
 
-  test("a member manifest newer than the root's lockfile needs an install; one older does not", async () => {
+  test("dependencies are installed even when the lockfile is newer than every manifest", async () => {
     const { ws, cliAtRoot, installedIn } = workspace();
     mkdirSync(path.join(ws, ".dev", "dependencies"), { recursive: true });
     const lock = path.join(ws, ".dev", "elide.lock.v2.bin");
@@ -416,11 +416,7 @@ describe("buildProjectModels", () => {
     const past = new Date(Date.now() - 60_000);
     for (const dir of [ws, `${ws}/model`, `${ws}/cli`]) utimesSync(path.join(dir, "elide.pkl"), past, past);
     await build(cliAtRoot);
-    expect(installedIn()).toEqual([]);
-
-    const future = new Date(Date.now() + 60_000);
-    utimesSync(path.join(ws, "cli", "elide.pkl"), future, future);
-    await build(cliAtRoot);
+    // The lockfile records Maven only, so it cannot say that npm and PyPI packages are in place.
     expect(installedIn()).toEqual([ws]);
   });
 

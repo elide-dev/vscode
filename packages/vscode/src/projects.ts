@@ -73,8 +73,6 @@ interface FolderState {
   stale: boolean;
   /** How often the folder was marked stale; a sync clears `stale` only if no mark arrived while it ran. */
   staleMarks: number;
-  /** `staleMarks` when the last successful sync started: a sync after a later mark installs dependencies anew. */
-  installedMarks: number;
   syncing?: AbortController;
   /** Re-run requested while a sync was in flight. */
   rerun: boolean;
@@ -97,7 +95,6 @@ const NOTIFICATION_DELAY_MS = 2_000;
 const JDK_SETTING = "jdkForSymbolResolution";
 /** Remembers the JDK path this extension wrote to user settings, so a value the user chose is never clobbered. */
 const JDK_STATE_KEY = "elide.intellij.jdkForSymbolResolution";
-const INSTALL_CLASSIFIERS_KEY = "elide.install.classifiers";
 /** Settings a folder's models are resolved with (build flags reach the manifest as `build.flags`); see {@link ElideWorkspace.settingsChanged}. */
 const MODEL_SETTINGS = ["elide.flags", "elide.home", "elide.jdk.home", "elide.install.classifiers"];
 /** The answer to {@link ElideWorkspace.offerWorkspaceJsonExclude}, per folder. */
@@ -665,13 +662,12 @@ export class ElideWorkspace implements vscode.Disposable {
     const notification = this.notifyProgress(folder, sync, cancel);
 
     try {
-      await this.runSync(state, sync, controller.signal, state.installedMarks !== marks);
+      await this.runSync(state, sync, controller.signal);
       sync.end("succeeded");
       this.ui.log(`sync ${folder.name} finished in ${formatDuration(sync.durationMs)}`);
       for (const row of timelineBreakdown(sync)) this.ui.log(`  ${row}`);
       // An edit made while the sync ran may have come after the sync read the file: it still needs a sync.
       state.stale = state.staleMarks !== marks;
-      state.installedMarks = marks;
       state.lastError = undefined;
       state.elideMissing = false;
       state.trees = treeWatchSet([...state.projects.keys()]);
@@ -736,7 +732,7 @@ export class ElideWorkspace implements vscode.Disposable {
    * Resolve the folder's projects as steps of `sync`: every step the model builder reports, every CLI process it
    * starts, and the build tasks those report, each timed; the Elide output channel gets the same narrative.
    */
-  private async runSync(state: FolderState, sync: TimelineNode, signal: AbortSignal, changed: boolean): Promise<void> {
+  private async runSync(state: FolderState, sync: TimelineNode, signal: AbortSignal): Promise<void> {
     const folderPath = state.folder.uri.fsPath;
     const config = readConfig(state.folder);
     const dist = resolveElideDistribution({ explicitHome: config.home });
@@ -782,27 +778,19 @@ export class ElideWorkspace implements vscode.Disposable {
         begin("Reading the project manifest");
         const manifest = await cli.manifest({ onCommand, signal });
         const options: BuildModelOptions = { onCommand, onProject, signal, onProgress: begin, jdk: { override: config.jdkHome } };
-        // The classifier set is applied by `elide install --slim --with …`, which the lockfile check cannot see:
-        // force an install whenever it differs from the set this project was last resolved with. So is a change since
-        // the last sync: any `elide` command run after it, such as a superseded sync's classpath query, rewrites the
-        // lockfile, which then looks newer than the edit.
-        const key = `${INSTALL_CLASSIFIERS_KEY}:${project.root}`;
-        const requested = JSON.stringify(classifiers);
-        const forceInstall = changed || this.state.get<string>(key) !== requested;
         let resolved: ProjectModel[];
         try {
-          resolved = await buildProjectModels(cli, manifest, { ...options, installWith: classifiers, forceInstall });
+          resolved = await buildProjectModels(cli, manifest, { ...options, installWith: classifiers });
         } catch (e) {
           // Only a release without `--slim`/`--with` gets its defaults instead; any other install failure is the sync's.
           if (!(e instanceof ElideCommandFailedError && e.args[0] === "install" && rejectedOption(e, ["--slim", "--with"]))) throw e;
           this.ui.log(`  [${rel}] elide install rejected the classifier flags; retrying with the CLI defaults`);
           step.end("failed", "classifier flags rejected; retrying with the CLI defaults");
           step = parent;
-          resolved = await buildProjectModels(cli, manifest, { ...options, forceInstall });
+          resolved = await buildProjectModels(cli, manifest, options);
         }
         if (step !== parent) step.end();
         step = parent;
-        await this.state.update(key, requested);
         for (const model of resolved) {
           const where = path.relative(folderPath, model.root) || ".";
           for (const w of model.warnings) {
@@ -1181,7 +1169,7 @@ export class ElideWorkspace implements vscode.Disposable {
     const key = folder.uri.toString();
     let state = this.folders.get(key);
     if (!state) {
-      state = { folder, projects: new Map(), stale: false, staleMarks: 0, installedMarks: 0, rerun: false, quietUntil: 0, elideMissing: false };
+      state = { folder, projects: new Map(), stale: false, staleMarks: 0, rerun: false, quietUntil: 0, elideMissing: false };
       this.folders.set(key, state);
     }
     return state;

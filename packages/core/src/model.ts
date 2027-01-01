@@ -16,7 +16,7 @@ import {
   type AndroidDeviceTargets,
 } from "./android.js";
 import { buildTasksOf, unqualifiedTaskName, type BuildTaskInfo } from "./buildTasks.js";
-import { ElideCli, MANIFEST_NAME, isLockfileCurrent, type ClasspathQuery, type RunOptions } from "./elide.js";
+import { ElideCli, type ClasspathQuery, type RunOptions } from "./elide.js";
 import { resolveJdk, type Jdk, type ResolveJdkOptions } from "./jdk.js";
 import { DEFAULT_LIBRARIES_ROOT, libraryFor, type LibraryModel } from "./libraries.js";
 import { effectiveType, sourceSetPlatform, type AndroidArtifactKind, type Manifest, type SourceSet, type SourceSetType } from "./manifest.js";
@@ -148,15 +148,13 @@ export interface BuildModelOptions {
    */
   onProject?: (name: string) => ProjectProgress;
   signal?: AbortSignal;
-  /** Skip `elide install` even when the lockfile is stale. */
+  /** Resolve from what is already installed, without running `elide install`. */
   skipInstall?: boolean;
   /**
    * Exact classifier set for `elide install` (`sources`, `docs`). Omitted: the CLI default (sources and javadoc);
    * `[]`: classes only.
    */
   installWith?: readonly string[];
-  /** Run `elide install` even when the lockfile is current, e.g. after the requested classifiers changed. */
-  forceInstall?: boolean;
   jdk?: ResolveJdkOptions;
   exists?: (p: string) => boolean;
 }
@@ -266,8 +264,8 @@ export async function buildProjectModels(cli: ElideCli, manifest: Manifest, opts
     project.manifest = { ...project.manifest, sources };
   }
 
-  const manifests = projects.map((p) => path.join(p.root, MANIFEST_NAME));
-  if (!opts.skipInstall && (opts.forceInstall || !(await isLockfileCurrent(root, manifests)))) {
+  // Every time: Elide knows what each ecosystem is missing, and does nothing when that is nothing.
+  if (!opts.skipInstall) {
     opts.onProgress?.("Installing dependencies");
     await cli.install({ ...run, with: opts.installWith });
   }
