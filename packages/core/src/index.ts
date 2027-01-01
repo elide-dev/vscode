@@ -40,6 +40,7 @@ export * from "./coverage.js";
 export { DEPENDENCY_FILES, dependencyInputs } from "./installs.js";
 export * from "./invocation.js";
 export * from "./init.js";
+export * from "./guestTests.js";
 export * from "./jvmTests.js";
 export * from "./tap.js";
 export * from "./version.js";

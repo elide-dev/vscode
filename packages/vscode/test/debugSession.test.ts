@@ -276,6 +276,7 @@ test("the guest debugger connects to a metadata record split across stderr chunk
       debug: {
         registerDebugConfigurationProvider: () => ({ dispose() {} }),
         registerDebugAdapterDescriptorFactory: (_type, registered) => { factory = registered; return { dispose() {} }; },
+        registerDebugAdapterTrackerFactory: () => ({ dispose() {} }),
         onDidTerminateDebugSession: () => ({ dispose() {} }),
       },
     }));

@@ -42,8 +42,9 @@ test, and debug commands are available from the editor.
   once, on first use; later moves and resizing are yours. **Elide: Show Task Progress** reopens it in its current location.
   Step logs record build progress and stderr; program stdout remains in the terminal. Older Elide releases fall back
   to their text progress. Explicit CLI color options and color opt-outs (`NO_COLOR`, `FORCE_COLOR=0`) are preserved.
-- **Test Explorer.** JUnit tests of the project's test source roots in the **Testing** view, run and debugged through
-  `elide test --reporter=tap` with live results, failure messages and stack-trace locations. **Run with Coverage**
+- **Test Explorer.** Run JavaScript, TypeScript, Python and JUnit tests in the **Testing** view with live results,
+  failure messages and stack-trace locations. Select a file or an individual test. **Debug** uses DAP for JavaScript,
+  TypeScript and Python tests (Python needs an Elide newer than 1.7.0-rc.4) and JDWP for JUnit. **Run with Coverage**
   shows run-local JSON coverage without requiring JaCoCo XML on compatible CLIs, with LCOV/JaCoCo XML fallback for
   older CLIs. Coverage minimum failures error the project run while preserving individual passing test results.
 - **Elide sidebar.** An activity-bar view with each project's entrypoints, tasks, build targets (`elide build
