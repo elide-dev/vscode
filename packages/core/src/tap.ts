@@ -12,31 +12,48 @@ export interface TapDiagnostics {
   detail: string[];
 }
 
-/** Version 1 of the optional ELIDE_TEST_METADATA result identity. */
-export interface TapMetadata {
-  number: number;
+/** What tells one test from another in version 1 of the optional ELIDE_TEST_METADATA comments. */
+export interface TapIdentity {
   start: number;
   engine: string;
+  /** Relative to the workspace member when there is one, else to the project the command ran in. */
   file?: string;
+  /** Directory of the workspace member, relative to the workspace root. */
+  member?: string;
   name: string;
   containers: string[];
+  /** One-based declaration line. */
+  line?: number;
+}
+
+/** The identity of a settled test, with its outcome. */
+export interface TapMetadata extends TapIdentity {
+  number: number;
   filtered: boolean;
   status: string;
 }
 
 const METADATA = "# elide-test: ";
+const START_METADATA = "# elide-test-start: ";
+/** Elide may add comments of its own; none of them is output of a test, which is framed as `# out`. */
+const ELIDE_COMMENT = /^# elide-[\w-]+: /;
 
-function metadataOf(line: string): TapMetadata | undefined {
+function identityOf(line: string, prefix: string): TapIdentity | undefined {
   try {
-    const m = JSON.parse(line.slice(METADATA.length));
-    if (m?.version === 1 && Number.isSafeInteger(m.number) && Number.isSafeInteger(m.start) &&
-      typeof m.engine === "string" && typeof m.name === "string" && typeof m.status === "string" &&
-      (m.file === undefined || typeof m.file === "string") && typeof m.filtered === "boolean" &&
+    const m = JSON.parse(line.slice(prefix.length));
+    if (m?.version === 1 && Number.isSafeInteger(m.start) && typeof m.engine === "string" && typeof m.name === "string" &&
+      (m.file === undefined || typeof m.file === "string") && (m.member === undefined || typeof m.member === "string") &&
+      (m.line === undefined || (Number.isSafeInteger(m.line) && m.line > 0)) &&
       Array.isArray(m.containers) && m.containers.every((s: unknown) => typeof s === "string")) return m;
   } catch {
     // A damaged optional comment must not swallow the TAP point that follows.
   }
   return undefined;
+}
+
+function metadataOf(line: string): TapMetadata | undefined {
+  const m = identityOf(line, METADATA) as Partial<TapMetadata> | undefined;
+  return m && Number.isSafeInteger(m.number) && typeof m.status === "string" && typeof m.filtered === "boolean" ? (m as TapMetadata) : undefined;
 }
 
 /** One event decoded from the TAP 13 stream `elide test --reporter=tap` writes on stdout. */
@@ -46,7 +63,7 @@ export type TapEvent =
   /**
    * Start numbers tag output lines. Join results by metadata.start, not by the TAP point number.
    */
-  | { kind: "start"; n: number; label: string }
+  | { kind: "start"; n: number; label: string; identity?: TapIdentity }
   /** One line a test wrote: `# out <n>: <text>`, or `# out: <text>` for output no test owns. */
   | { kind: "output"; n: number | undefined; text: string }
   | {
@@ -138,6 +155,7 @@ interface PendingResult {
 export class TapParser {
   private pending: PendingResult | undefined;
   private metadata: TapMetadata | undefined;
+  private identity: TapIdentity | undefined;
 
   constructor(private readonly emit: (event: TapEvent) => void) {}
 
@@ -222,10 +240,12 @@ export class TapParser {
   }
 
   private dispatch(line: string): void {
-    const metadata = this.metadata;
+    const { metadata, identity } = this;
     this.metadata = undefined;
-    if (line.startsWith(METADATA)) {
-      this.metadata = metadataOf(line);
+    this.identity = undefined;
+    if (ELIDE_COMMENT.test(line)) {
+      if (line.startsWith(METADATA)) this.metadata = metadataOf(line);
+      else if (line.startsWith(START_METADATA)) this.identity = identityOf(line, START_METADATA);
       return;
     }
     const version = VERSION.exec(line);
@@ -242,7 +262,10 @@ export class TapParser {
     }
 
     const start = START.exec(line);
-    if (start) return this.emit({ kind: "start", n: Number(start[1]), label: unescapeDescription(start[2] ?? "") });
+    if (start) {
+      const n = Number(start[1]);
+      return this.emit({ kind: "start", n, label: unescapeDescription(start[2] ?? ""), ...(identity?.start === n ? { identity } : {}) });
+    }
 
     const output = OUTPUT.exec(line);
     if (output) {

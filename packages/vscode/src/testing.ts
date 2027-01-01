@@ -26,6 +26,7 @@ import {
   type ScannedTestClass,
   type TapDiagnostics,
   type TapEvent,
+  type TapIdentity,
   type TapMetadata,
 } from "@elide/ide-core";
 import * as vscode from "vscode";
@@ -484,7 +485,7 @@ export class ElideTestController implements vscode.Disposable {
       for (let current: vscode.TestItem | undefined = item; current; current = current.parent) if (excluded.has(current.id)) return true;
       return false;
     };
-    // Starts have no file. Defer ambiguous output until the result names the file and start id.
+    // Older CLIs announce starts without a file. Defer ambiguous output until the result names the file and start id.
     const byNumber = new Map<number, { label: string; item?: vscode.TestItem; output?: string[] }>();
     const byLabel = new Map<string, vscode.TestItem | undefined>();
     for (const leaf of leaves) {
@@ -498,7 +499,7 @@ export class ElideTestController implements vscode.Disposable {
     let sawFailure = false;
 
     const claim = (label: string, metadata?: TapMetadata): vscode.TestItem => {
-      const guest = metadata && (metadata.engine === "js" || metadata.engine === "python")
+      const guest = metadata && isGuestEngine(metadata)
         ? this.guestResult(group, metadata)
         : !metadata ? byLabel.get(label) : undefined;
       const base = guest ?? this.matchLabel(index, projectItem, project.root, label, selectedIds);
@@ -525,9 +526,12 @@ export class ElideTestController implements vscode.Disposable {
     const parser = new TapParser((event: TapEvent) => {
       switch (event.kind) {
         case "start": {
-          const item = byLabel.has(event.label) ? byLabel.get(event.label) : this.matchJvm(index, event.label, selectedIds);
+          const guest = event.identity && isGuestEngine(event.identity) ? this.guestResult(group, event.identity) : undefined;
+          const item = guest ?? (byLabel.has(event.label) ? byLabel.get(event.label) : this.matchJvm(index, event.label, selectedIds));
           byNumber.set(event.n, { label: event.label, item });
-          if (item && !isExcluded(item)) run.started(item);
+          // A test the filter rejects is announced too, and its result is dropped: it must not be left running.
+          const requested = !guest || group.wholeProject || (group.guestFile !== undefined && !group.guestTests) || selectedIds.has(guest.id);
+          if (item && requested && !isExcluded(item)) run.started(item);
           return;
         }
         case "output": {
@@ -557,6 +561,7 @@ export class ElideTestController implements vscode.Disposable {
           if (start?.output) run.appendOutput(start.output.join(""), undefined, item);
           const skip = event.directive?.type === "skip";
           const todo = event.directive?.type === "todo";
+          if (event.directive?.reason) run.appendOutput(terminalText(`${item.label}: ${event.directive.reason}`), undefined, item);
           if (skip || (todo && !event.ok)) this.settle(run, summary, "skipped", item);
           else if (event.ok) this.settle(run, summary, "passed", item);
           else {
@@ -732,21 +737,29 @@ export class ElideTestController implements vscode.Disposable {
     summary?.[outcome].push(item.id);
   }
 
-  private guestResult(group: RunGroup, metadata: TapMetadata): vscode.TestItem | undefined {
-    if (!metadata.file) return undefined;
-    // A member-relative path can occur in multiple projects. Never guess which member it names.
+  private guestResult(group: RunGroup, identity: TapIdentity): vscode.TestItem | undefined {
+    if (!identity.file) return undefined;
     let owner: vscode.TestItem | undefined;
-    for (const project of group.coveredItems) {
-      const file = path.resolve(project.id.slice(2), metadata.file);
-      if (!project.children.get(`f:${file}`)) continue;
-      if (owner) return undefined;
-      owner = project;
+    let root = group.project.root;
+    if (identity.member !== undefined) {
+      root = path.resolve(root, identity.member);
+      owner = group.coveredItems.find((item) => normalizePath(item.id.slice(2)) === normalizePath(root));
+    } else {
+      // Older CLIs do not name the member, and its relative path can occur in several. Never guess which one it is.
+      for (const project of group.coveredItems) {
+        if (!project.children.get(`f:${path.resolve(project.id.slice(2), identity.file)}`)) continue;
+        if (owner) return undefined;
+        owner = project;
+      }
+      if (owner) root = owner.id.slice(2);
     }
-    owner ??= group.projectItem;
-    const root = owner.id.slice(2);
-    const file = path.resolve(root, metadata.file);
+    const file = path.resolve(root, identity.file);
     if (!isPathUnder(normalizePath(file), normalizePath(root)) || !/\.(?:[cm]?[jt]s|[jt]sx|py)$/.test(file)) return undefined;
-    return this.guestItem(owner, vscode.Uri.file(file), { name: metadata.name, containers: metadata.containers });
+    return this.guestItem(owner ?? group.projectItem, vscode.Uri.file(file), {
+      name: identity.name,
+      containers: identity.containers,
+      ...(identity.line === undefined ? {} : { line: identity.line - 1 }),
+    });
   }
 
   /**
@@ -791,6 +804,10 @@ export class ElideTestController implements vscode.Disposable {
     if (pool.length > 1) this.ui.log(`ambiguous test label: ${label}`);
     return pool[0];
   }
+}
+
+function isGuestEngine(identity: TapIdentity): boolean {
+  return identity.engine === "js" || identity.engine === "python";
 }
 
 /** Absolute test source roots of a synced project. */

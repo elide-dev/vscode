@@ -10,7 +10,7 @@ test("exclusions and guest selections run only the requested tests, including re
     import * as core from "@elide/ide-core";
     const source = ${JSON.stringify(source)};
     const events = [], runs = [];
-    let guest = false;
+    let guest = false, announce = false;
     const files = ["/app/a.test.ts", "/app/b.test.ts"];
     const locations = [], output = [];
     const { promise: ended, resolve: end } = Promise.withResolvers();
@@ -44,6 +44,12 @@ test("exclusions and guest selections run only the requested tests, including re
               emit("# elide-test: " + JSON.stringify({version: 1, number, start, engine: "js", name: "same", containers: ["cart"], file, status: ok ? "pass" : "fail", filtered: false}));
               emit((ok ? "ok " : "not ok ") + number + " - cart > same");
             };
+            if (announce) {
+              const identity = (start, name) => emit("# elide-test-start: " + JSON.stringify({version: 1, start, engine: "js", name, containers: ["cart"], file: "a.test.ts", line: 2}));
+              identity(2, "other");
+              emit("# start 2: cart > other");
+              identity(1, "same");
+            }
             emit("# start 1: cart > same");
             if (argv.includes(files[0])) {
               point(1, 1, "a.test.ts", true);
@@ -141,6 +147,23 @@ test("exclusions and guest selections run only the requested tests, including re
     assert.deepEqual(one.passed, [a.id]);
     assert.ok(runs.at(-1).includes(files[0]));
     assert.ok(runs.at(-1).includes('--where=(name == "same" && parents == ["cart"])'));
+    // The same relative path in two workspace members, and a filtered neighbour that is announced but never settles.
+    const member = name => {
+      const project = item("p:/app/" + name, name);
+      controller.controller.items.add(project);
+      return [project, controller.guestItem(project, { fsPath: "/app/" + name + "/x.test.ts", scheme: "file" }, { name: "same", containers: [], line: 0 })];
+    };
+    const [pa, xa] = member("a"), [pb, xb] = member("b");
+    const group = { project, projectItem, coveredItems: [projectItem, pa, pb], wholeProject: true, targets: [], leaves: [xa, xb] };
+    const identity = { start: 1, engine: "js", name: "same", containers: [], file: "x.test.ts" };
+    assert.equal(controller.guestResult(group, { ...identity, member: "b" }), xb);
+    assert.equal(controller.guestResult(group, { ...identity, member: "a" }), xa);
+    assert.equal(controller.guestResult(group, identity), undefined);
+    assert.equal(controller.guestResult(group, { ...identity, member: "b", file: "../a/x.test.ts" }), undefined);
+    announce = true;
+    events.length = 0;
+    await run([a]);
+    assert.deepEqual(events, [["started", a.id], ["passed", a.id]]);
     controller.dispose();
   `], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", timeout: 20_000 });
   expect(result.error).toBeUndefined();

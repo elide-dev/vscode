@@ -24,6 +24,16 @@ describe("TapParser", () => {
     ]);
   });
 
+  test("start metadata identifies a running test, and no Elide comment reads as output", () => {
+    const start = (n: number, member: string) => "# elide-test-start: " + JSON.stringify({
+      version: 1, start: n, engine: "js", name: "same", label: "same", file: "a.ts", member, containers: [], line: 3, column: 1,
+    });
+    const events = decode([start(1, "a"), "# start 1: same", start(9, "b"), "# start 2: same", "# elide-future: {}", "# elide-test-start: {", "# start 3: same"]);
+    expect(events.map(e => [e.kind, e.kind === "start" ? e.identity?.member : undefined])).toEqual([
+      ["start", "a"], ["start", undefined], ["start", undefined],
+    ]);
+  });
+
   test("decodes a passing run as it streams", () => {
     expect(
       decode([
