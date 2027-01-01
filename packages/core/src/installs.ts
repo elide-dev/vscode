@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { MANIFEST_NAME, OUTPUT_DIR, importedModules, lockfileDigest, type ElideCli, type RunOptions } from "./elide.js";
+import { isObject } from "./manifest.js";
 
 /** Files beside a manifest that `elide install` reads npm and PyPI requirements and settings from when they exist. */
 export const DEPENDENCY_FILES: readonly string[] = [
@@ -87,16 +88,13 @@ export async function dependencyInputs(root: string): Promise<string[]> {
 }
 
 async function isInstalled(root: string, inputs: string): Promise<boolean> {
-  let record: InstallRecord;
-  try {
-    record = JSON.parse(await readFile(path.join(root, RECORD), "utf8")) as InstallRecord;
-  } catch {
-    return false;
-  }
-  return record.inputs === inputs
+  const record = await readJson(path.join(root, RECORD));
+  return isObject(record)
+    && record.inputs === inputs
     && record.lockfiles === await lockfileDigest(root)
+    && Array.isArray(record.packages)
     // Follows links: a package linking into a store that is gone is not installed.
-    && record.packages.every((name) => existsSync(path.join(root, name)));
+    && record.packages.every((name) => typeof name === "string" && existsSync(path.join(root, name)));
 }
 
 async function inputsDigest(root: string, manifests: readonly string[], request: string): Promise<string> {
@@ -145,10 +143,16 @@ async function addIncludedRequirements(file: string, found: Set<string>): Promis
 
 async function isNpmWorkspace(root: string): Promise<boolean> {
   if (["pnpm-workspace.yaml", "aube-workspace.yaml"].some((name) => existsSync(path.join(root, name)))) return true;
+  const manifest = await readJson(path.join(root, "package.json"));
+  return isObject(manifest) && manifest.workspaces !== undefined;
+}
+
+/** The value `file` holds; `undefined` when it is missing or not JSON. */
+async function readJson(file: string): Promise<unknown> {
   try {
-    return (JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as { workspaces?: unknown } | null)?.workspaces !== undefined;
+    return JSON.parse(await readFile(file, "utf8"));
   } catch {
-    return false;
+    return undefined;
   }
 }
 

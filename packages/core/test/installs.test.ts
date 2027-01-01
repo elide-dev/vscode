@@ -104,6 +104,15 @@ describe("installDependencies", () => {
     expect(await sync({ with: ["docs"], elideVersion: "1.7.1" }, ["release"])).toHaveLength(2);
   });
 
+  test("a damaged record installs again", async () => {
+    const { write, sync } = workspace();
+    await sync();
+    for (const damaged of ["", "null", "{}", "{\"inputs\":"]) {
+      write("app/.dev/ide/vscode-install.json", damaged);
+      expect(await sync()).toEqual([APP]);
+    }
+  });
+
   test("a failed install is tried again", async () => {
     const { at, write, sync } = workspace();
     write("fail", "");

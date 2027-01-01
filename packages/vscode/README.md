@@ -11,17 +11,17 @@ test, and debug commands are available from the editor.
 
 ## Features
 
-- **Project sync.** Opening a folder with `elide.pkl` resolves the manifest, installs dependencies when the lockfile is
-  stale, and reads the compile classpath of every source set. Modern Elide's resolved source export supplies
-  conventional roots such as `src/main/kotlin` for all members in one call, while retaining explicit selectors.
+- **Project sync.** Opening a folder with `elide.pkl` resolves the manifest, installs the Maven, npm and PyPI packages that
+  are missing or out of date, and reads the compile classpath of every source set. Modern Elide's resolved source export
+  supplies conventional roots such as `src/main/kotlin` for all members in one call, while retaining explicit selectors.
   Manifests nested inside another project (vendored checkouts, samples) are separate builds and are not imported,
   unless that project declares them as workspace members. Build outputs the model points into (generated sources,
   Android `R` and unpacked libraries) live in Elide's task trees under `.dev/out`; a build run outside a sync, in a
   terminal say, that moves them syncs the folder again without asking. A missing Elide component or pinned release
   (`.elideversion`) fails the sync with an action that installs it (`elide setup`, `elide use`) and syncs again.
-- **Multi-project workspaces.** A manifest declaring `workspace.members` is synced as one build: a single install at
-  the root, then every member's own source sets, classpath and JDK. A member consuming a sibling's artifact with
-  `project("name")` depends on the sibling's modules, along with any siblings that artifact brings in the way Elide
+- **Multi-project workspaces.** A manifest declaring `workspace.members` is synced as one build: an install at the
+  root, one in each member missing npm or PyPI packages, then every member's own source sets, classpath and JDK. A member
+  consuming a sibling's artifact with `project("name")` depends on the sibling's modules, along with any siblings that artifact brings in the way Elide
   resolves the classpath, so code intelligence works across the workspace without first publishing those artifacts. Each member
   is also a project of its own in the sidebar (nested under the root), the Test Explorer, tasks, code lenses and
   debug configurations. Editing any member's manifest reloads the workspace. `Elide: Add Workspace Member…` generates
