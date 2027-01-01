@@ -636,7 +636,7 @@ standalone `tsc` build. They do not install Node.js types or change the project'
   from commit subjects by [release-please](https://github.com/googleapis/release-please) when a release is cut.
 - `samples/ktjvm` — Kotlin/JVM sample used by the integration test.
 - `tools/deploy.sh` — packaging and publication to `plugins.elide.dev`.
-- `tools/bazel` — repository-local Bazel rules (a hermetic Bun for the unit tests).
+- `tools/bazel` — repository-local Bazel rules (Elide and a hermetic Bun for the unit tests).
 
 ## Development
 
@@ -644,7 +644,8 @@ Building needs only [Bazelisk](https://github.com/bazelbuild/bazelisk); Bazel fe
 version, and outputs stay in `bazel-bin/`, so several worktrees can build and test at once.
 
 ```bash
-bazel test //...                                # core (tsc) + extension (esbuild, type-check) + .vsix + unit tests
+bazel run //:elide -- install --ecosystems npm --frozen   # editor dependencies
+bazel test //...                                # type-check, bundle with Elide 1.7.0-rc.4, package and test
 bazel run //:gazelle                            # regenerate BUILD files after adding or moving sources
 bazel run //packages/vscode:integration_test    # drives real VS Code + Kotlin LSP against samples/ktjvm
 ```

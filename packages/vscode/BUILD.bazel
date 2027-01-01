@@ -1,4 +1,3 @@
-load("@aspect_rules_esbuild//esbuild:defs.bzl", "esbuild")
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_run_binary")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
 load("@bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
@@ -6,9 +5,11 @@ load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//packages/vscode:@vscode/vsce/package_json.bzl", vsce_bin = "bin")
 load("//tools/bazel/bun:defs.bzl", "bun_test")
+load(":bundle.bzl", "extension_bundle")
 
 # The integration suite is bundled by the hand-written targets below, outside the tsc project (tsconfig.json covers src).
 # gazelle:exclude package-vsix.cjs
+# gazelle:exclude stage-bundle.cjs
 # gazelle:exclude test
 
 npm_link_all_packages(name = "node_modules")
@@ -109,45 +110,35 @@ ts_config(
     ],
 )
 
+js_binary(
+    name = "stage_bundle",
+    entry_point = "stage-bundle.cjs",
+)
+
 # bazel-bin/packages/vscode is the extension: the bundle at the manifest's `main` with the manifest and assets beside it.
 # The Extension Development Host, the integration runner and vsce all load it from there.
-esbuild(
+extension_bundle(
     name = "bundle",
-    srcs = glob(["src/**/*.ts"]) + [
-        "tsconfig.json",
-        "//:tsconfig_base",
-    ],
+    srcs = glob(["src/**/*.ts"]),
     entry_point = "src/extension.ts",
     external = ["vscode"],
-    format = "cjs",
-    output = "dist/extension.js",
-    platform = "node",
-    sourcemap = "linked",
-    sources_content = True,
-    target = "node22",
-    tsconfig = "tsconfig.json",
-    deps = [
+    npm = [
         ":node_modules/@elide/ide-core",
         ":node_modules/qrcode",
         ":node_modules/vscode-languageclient",
         ":node_modules/yauzl",
     ],
+    output = "dist/extension.js",
+    source_map = True,
 )
 
 # A native process task keeps stdin/stdout attached to VS Code; this wrapper streams structured stderr to the host.
-esbuild(
+extension_bundle(
     name = "task_runner",
-    srcs = glob(["src/**/*.ts"]) + [
-        "tsconfig.json",
-        "//:tsconfig_base",
-    ],
+    srcs = glob(["src/**/*.ts"]),
     entry_point = "src/taskRunner.ts",
-    format = "cjs",
+    npm = [":node_modules/@elide/ide-core"],
     output = "dist/taskRunner.js",
-    platform = "node",
-    target = "node22",
-    tsconfig = "tsconfig.json",
-    deps = [":node_modules/@elide/ide-core"],
 )
 
 copy_to_bin(
@@ -233,30 +224,23 @@ bun_test(
 
 # Integration suite: drives the locally installed VS Code, JetBrains.kotlin-server extension and `elide`, so it is not
 # hermetic and only runs on request: `bazel run //packages/vscode:integration_test`.
-esbuild(
+extension_bundle(
     name = "integration_suite",
     testonly = True,
     srcs = glob([
         "src/**/*.ts",
         "test/integration/**/*.ts",
-    ]) + [
-        "tsconfig.json",
-        "//:tsconfig_base",
-    ],
+    ]),
     entry_point = "test/integration/index.ts",
     external = ["vscode"],
-    format = "cjs",
-    output = "dist-test/index.js",
-    platform = "node",
-    target = "node22",
-    tsconfig = "tsconfig.json",
-    deps = [
+    npm = [
         ":node_modules/@elide/ide-core",
         ":node_modules/vscode-languageclient",
     ],
+    output = "dist-test/index.js",
 )
 
-esbuild(
+extension_bundle(
     name = "integration_runner",
     testonly = True,
     srcs = ["test/integration/runner.ts"],
@@ -264,8 +248,6 @@ esbuild(
     external = ["@vscode/test-electron"],
     format = "esm",
     output = "test/integration/runner.mjs",
-    platform = "node",
-    target = "node22",
 )
 
 js_binary(

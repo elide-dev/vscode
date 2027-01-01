@@ -93,7 +93,9 @@ export async function runBuildExtensionScenario(): Promise<void> {
   try {
     writeFileSync(path.join(outside, "tasks.ts"), "export default () => {};\n");
     symlinkSync(path.join(outside, "tasks.ts"), escapingLink);
-    await replace(manifestDoc, manifestOriginal.replace('from = "tools/tasks.ts"', 'from = "tools/outside.ts"'));
+    const editedManifest = manifestOriginal.replace('from = "file:tools/tasks.ts"', 'from = "file:tools/outside.ts"');
+    assert.notEqual(editedManifest, manifestOriginal, "the sample has a file: declaration to edit");
+    await replace(manifestDoc, editedManifest);
     const editedLinks = await vscode.commands.executeCommand<vscode.DocumentLink[]>("vscode.executeLinkProvider", manifestUri);
     assert.ok(!editedLinks?.some((link) => link.target?.fsPath === taskUri.fsPath), "navigation reflects the unsaved declaration");
     assert.ok(!editedLinks?.some((link) => link.target?.fsPath === escapingLink), "navigation rejects symlinks outside the source tree");

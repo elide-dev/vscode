@@ -6,14 +6,17 @@
 # gazelle:js_package_rule_kind js_library
 # tsc reads package.json (`"type": "module"` decides NodeNext's emit format): keep it in the sandbox.
 # gazelle:js_tsconfig_package_deps enabled
-# The database-inspector helper is a standalone release-time script run on Bun (CONTRIBUTING.md), not a tsc project.
+# The database-inspector helper is a release-time Elide script outside the tsc project.
 # gazelle:exclude tools/build-database-inspector.ts
 
 load("@aspect_gazelle_prebuilt//:def.bzl", "aspect_gazelle")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config")
 load("@npm//:defs.bzl", "npm_link_all_packages")
+load("//tools/bazel:elide.bzl", "workspace_elide")
 
 npm_link_all_packages(name = "node_modules")
+
+workspace_elide(name = "elide")
 
 # Extended by each package's tsconfig.json; Gazelle resolves the `extends` to this target.
 ts_config(
