@@ -160,6 +160,9 @@ test("exclusions and guest selections run only the requested tests, including re
     assert.equal(controller.guestResult(group, { ...identity, member: "a" }), xa);
     assert.equal(controller.guestResult(group, identity), undefined);
     assert.equal(controller.guestResult(group, { ...identity, member: "b", file: "../a/x.test.ts" }), undefined);
+    // A crashed file is reported under its own name, and is not a test of that name.
+    assert.equal(controller.guestResult(group, { ...identity, member: "b", name: "x.test.ts" }), xb.parent);
+    assert.equal(xb.parent.children.size, 1);
     announce = true;
     events.length = 0;
     await run([a]);

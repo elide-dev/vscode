@@ -32,6 +32,7 @@ import {
 import * as vscode from "vscode";
 import { configuredInvocation, readConfig } from "./config.js";
 import { launchWithJdwp, resolveAttachType } from "./debug.js";
+import { debugGuestTests } from "./guestDebug.js";
 import { isJetBrainsDebugger } from "./jetbrains.js";
 import type { ElideUi } from "./output.js";
 import type { ElideProject, ElideWorkspace } from "./projects.js";
@@ -232,13 +233,18 @@ export class ElideTestController implements vscode.Disposable {
     }
   }
 
-  private guestItem(project: vscode.TestItem, uri: vscode.Uri, test: GuestTest): vscode.TestItem {
+  private guestFileItem(project: vscode.TestItem, uri: vscode.Uri): vscode.TestItem {
     const fileId = `f:${uri.fsPath}`;
     let file = project.children.get(fileId);
     if (!file) {
       file = this.controller.createTestItem(fileId, path.relative(project.id.slice(2), uri.fsPath), uri);
       project.children.add(file);
     }
+    return file;
+  }
+
+  private guestItem(project: vscode.TestItem, uri: vscode.Uri, test: GuestTest): vscode.TestItem {
+    const file = this.guestFileItem(project, uri);
     const id = `g:${JSON.stringify([uri.fsPath, ...test.containers, test.name])}`;
     const existing = file.children.get(id);
     if (existing) return existing;
@@ -358,8 +364,11 @@ export class ElideTestController implements vscode.Disposable {
     }
     this.absorbMembers(groups, excluded);
     const runs: RunGroup[] = [];
+    const debug = request.profile?.kind === vscode.TestRunProfileKind.Debug;
     for (const group of groups.values()) {
-      if (group.wholeProject) {
+      // The guest debugger takes one file at a time; only a project with JVM tests is debugged whole, over JDWP.
+      const guestOnly = group.leaves.length > 0 && group.leaves.every((leaf) => this.guests.has(leaf));
+      if (group.wholeProject && !(debug && guestOnly)) {
         runs.push(group);
         continue;
       }
@@ -375,7 +384,7 @@ export class ElideTestController implements vscode.Disposable {
         let part = files.get(file);
         if (!part) {
           const wholeFile = leaf.parent && selected.includes(leaf.parent) && !reachesExcluded(leaf.parent, excluded);
-          part = { ...group, targets: [], guestFile: file, guestTests: wholeFile ? undefined : [], leaves: [] };
+          part = { ...group, wholeProject: false, targets: [], guestFile: file, guestTests: wholeFile ? undefined : [], leaves: [] };
           files.set(file, part);
         }
         part.leaves.push(leaf);
@@ -595,12 +604,25 @@ export class ElideTestController implements vscode.Disposable {
     // Report mtimes can be truncated to the second; anything older than the run belongs to an earlier one.
     const startedAt = Math.floor(Date.now() / 1000) * 1000;
     let failure: string | undefined;
-    if (debug) {
-      if (group.guestFile) {
-        const message = new vscode.TestMessage("Test Explorer Debug requires a JVM test. Use an elide-guest configuration with command: test for guest files.");
+    let stopped = false;
+    if (debug && group.guestFile) {
+      // `elide test --debugger=dap` runs Python tests without a debugger and says nothing.
+      if (group.guestFile.endsWith(".py")) {
+        const message = new vscode.TestMessage("Elide cannot debug Python tests yet. Run the test instead, or debug a Python program with Elide: Debug File.");
         for (const leaf of leaves) this.settle(run, summary, "errored", leaf, message);
         return;
       }
+      const [, ...elideArgs] = elideInvocationArgs("test", { ...invocation, args: [] });
+      const code = await debugGuestTests(
+        project.folder,
+        { file: group.guestFile, cwd: project.root, elideArgs, env: invocation.env ?? {} },
+        run,
+        onLine,
+        token,
+      );
+      stopped = code === null;
+      if (code) failure = stderrTail.join("\n") || `elide test exited with ${code}`;
+    } else if (debug) {
       const attachType = await resolveAttachType(settings, project.folder, this.workspace);
       if (!attachType) {
         run.appendOutput(terminalText("No JVM debugger available; see elide.debug.adapter"));
@@ -626,6 +648,7 @@ export class ElideTestController implements vscode.Disposable {
       const cancel = token.onCancellationRequested(() => session.cancel());
       try {
         const code = await session.exit;
+        stopped = code === null;
         if (code !== 0 && code !== null) failure = stderrTail.join("\n") || `elide test exited with ${code}`;
       } finally {
         cancel.dispose();
@@ -649,7 +672,7 @@ export class ElideTestController implements vscode.Disposable {
 
     parser.end();
     for (const start of byNumber.values()) if (start.output) run.appendOutput(start.output.join(""));
-    if (!sawResult && !failure && leaves.length) {
+    if (!sawResult && !failure && !stopped && leaves.length) {
       const help = leaves.some((item) => item.uri?.fsPath.endsWith(".py"))
         ? " Check Python support (elide setup python) and install pytest for function-based tests." : "";
       failure = [`No tests ran.${help}`, ...stderrTail].join("\n");
@@ -755,6 +778,10 @@ export class ElideTestController implements vscode.Disposable {
     }
     const file = path.resolve(root, identity.file);
     if (!isPathUnder(normalizePath(file), normalizePath(root)) || !/\.(?:[cm]?[jt]s|[jt]sx|py)$/.test(file)) return undefined;
+    // A file that crashed or could not run is reported as a test of its own name.
+    if (identity.containers.length === 0 && (identity.name === identity.file || identity.name === path.basename(file))) {
+      return this.guestFileItem(owner ?? group.projectItem, vscode.Uri.file(file));
+    }
     return this.guestItem(owner ?? group.projectItem, vscode.Uri.file(file), {
       name: identity.name,
       containers: identity.containers,

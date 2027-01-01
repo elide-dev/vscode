@@ -215,8 +215,11 @@ positions it in the editor. A label that matches no discovered item is added und
 never dropped; a run that reports no result at all (a pattern matching nothing, a compile error) marks the selected
 tests errored with the CLI's stderr.
 
-For guest test files use an `elide-guest` launch configuration with `"command": "test"`.
-The JVM **Debug** profile runs the same command with a bare `--debugger` and attaches `elide.debug.adapter` once the JDWP
+**Debug** on a JavaScript or TypeScript test runs its file under `elide test --debugger=dap` with the same selection, one
+file at a time, and reports the results. Elide does not debug Python tests. Step Back is available for programs, not
+tests.
+
+On JUnit tests **Debug** runs the same command with a bare `--debugger` and attaches `elide.debug.adapter` once the JDWP
 agent announces itself. That flag takes no address on `elide test`: the agent always binds 5005, so one debug run at
 a time.
 
