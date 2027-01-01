@@ -32,7 +32,7 @@ import {
 import * as vscode from "vscode";
 import { configuredInvocation, readConfig } from "./config.js";
 import { launchWithJdwp, resolveAttachType } from "./debug.js";
-import { debugGuestTests } from "./guestDebug.js";
+import { PYTHON_TESTS_UNSUPPORTED, debugGuestTests } from "./guestDebug.js";
 import { isJetBrainsDebugger } from "./jetbrains.js";
 import type { ElideUi } from "./output.js";
 import type { ElideProject, ElideWorkspace } from "./projects.js";
@@ -606,14 +606,8 @@ export class ElideTestController implements vscode.Disposable {
     let failure: string | undefined;
     let stopped = false;
     if (debug && group.guestFile) {
-      // `elide test --debugger=dap` runs Python tests without a debugger and says nothing.
-      if (group.guestFile.endsWith(".py")) {
-        const message = new vscode.TestMessage("Elide cannot debug Python tests yet. Run the test instead, or debug a Python program with Elide: Debug File.");
-        for (const leaf of leaves) this.settle(run, summary, "errored", leaf, message);
-        return;
-      }
       const [, ...elideArgs] = elideInvocationArgs("test", { ...invocation, args: [] });
-      const code = await debugGuestTests(
+      const { code, debugged } = await debugGuestTests(
         project.folder,
         { file: group.guestFile, cwd: project.root, elideArgs, env: invocation.env ?? {} },
         run,
@@ -621,6 +615,11 @@ export class ElideTestController implements vscode.Disposable {
         token,
       );
       stopped = code === null;
+      if (!stopped && !debugged && group.guestFile.endsWith(".py")) {
+        const message = new vscode.TestMessage(PYTHON_TESTS_UNSUPPORTED);
+        for (const leaf of leaves) this.settle(run, summary, "errored", leaf, message);
+        return;
+      }
       if (code) failure = stderrTail.join("\n") || `elide test exited with ${code}`;
     } else if (debug) {
       const attachType = await resolveAttachType(settings, project.folder, this.workspace);

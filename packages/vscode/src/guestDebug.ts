@@ -42,16 +42,21 @@ interface GuestLaunchConfig extends vscode.DebugConfiguration {
 /** What a debugged test run hands back to the Test Explorer. */
 interface GuestTestLaunch {
   onLine: (line: string, stderr: boolean) => void;
+  /** Whether Elide opened its debugger, before which no test runs under it. */
+  listening?: boolean;
   /** The process is gone; `null` when it was stopped rather than finished. */
   onClose: (code: number | null) => void;
   cancel?: () => void;
 }
 
 const testLaunches = new Map<string, GuestTestLaunch>();
+/** Up to 1.7.0-rc.4, Elide runs Python tests without the debugger it was asked for, and says nothing. */
+export const PYTHON_TESTS_UNSUPPORTED = "This version of Elide cannot debug Python tests. Update Elide, or run the test instead.";
 
 /**
- * Debug one test file under `elide test --debugger=dap`, passing its output lines on as they arrive. Resolves with the
- * exit code once the process ends, or `null` when the session was stopped or never started.
+ * Debug one test file under `elide test --debugger=dap`, passing its output lines on as they arrive. Resolves once the
+ * process ends, with the exit code, or `null` when the session was stopped or never started. `debugged` is false when
+ * Elide ran without opening its debugger; the results of such a run are not passed on.
  */
 export async function debugGuestTests(
   folder: vscode.WorkspaceFolder,
@@ -59,20 +64,31 @@ export async function debugGuestTests(
   testRun: vscode.TestRun,
   onLine: GuestTestLaunch["onLine"],
   token: vscode.CancellationToken,
-): Promise<number | null> {
+): Promise<{ code: number | null; debugged: boolean }> {
   const id = randomUUID();
   const { promise, resolve } = Promise.withResolvers<number | null>();
-  const entry: GuestTestLaunch = { onLine, onClose: resolve };
+  let closed = false;
+  const entry: GuestTestLaunch = {
+    onLine,
+    onClose: (code) => {
+      closed = true;
+      resolve(code);
+    },
+  };
   testLaunches.set(id, entry);
   const cancellation = token.onCancellationRequested(() => entry.cancel?.());
   try {
     const started = await vscode.debug.startDebugging(folder, {
       type: GUEST_DEBUG_TYPE, request: "launch", name: `Elide: Test ${path.basename(launch.file)}`, command: "test",
       program: launch.file, cwd: launch.cwd, elideArgs: launch.elideArgs, env: { ...launch.env }, testLaunch: id,
-    }, { testRun });
+    }, { testRun }).then((value) => value, (e: unknown) => {
+      // A process that has ended says why through its exit code and output.
+      if (closed) return false;
+      throw e;
+    });
     // A launch that failed has closed its process already, with the code that says why.
     if (!started) resolve(null);
-    return await promise;
+    return { code: await promise, debugged: entry.listening === true };
   } finally {
     cancellation.dispose();
     testLaunches.delete(id);
@@ -146,6 +162,7 @@ class GuestDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
     const { promise, resolve, reject } = Promise.withResolvers<vscode.DebugAdapterDescriptor>();
     const test = config.testLaunch === undefined ? undefined : testLaunches.get(config.testLaunch);
     let listening = false;
+    const early: string[] = [];
     let stderr = "";
     let timer: NodeJS.Timeout | undefined;
     const run = spawnInPseudoterminal({
@@ -162,7 +179,10 @@ class GuestDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
         }, LISTEN_TIMEOUT_MS);
       },
       onLine: (line, isStderr) => {
-        if (!isStderr || !line.startsWith(METADATA_PREFIX)) test?.onLine(line, isStderr);
+        if (isStderr) {
+          if (!line.startsWith(METADATA_PREFIX)) test?.onLine(line, true);
+        } else if (listening) test?.onLine(line, false);
+        else if (test) early.push(line);
         if (!isStderr || listening) return true;
         if (!line.startsWith(METADATA_PREFIX)) {
           stderr += `${line}\n`;
@@ -172,6 +192,10 @@ class GuestDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
           const record = JSON.parse(line.slice(METADATA_PREFIX.length)) as { version?: unknown; event?: unknown; mode?: unknown; host?: unknown; port?: unknown };
           if (record.version === 1 && record.event === "listening" && record.mode === "dap" && typeof record.port === "number") {
             listening = true;
+            if (test) {
+              test.listening = true;
+              for (const held of early) test.onLine(held, false);
+            }
             clearTimeout(timer);
             resolve(new vscode.DebugAdapterServer(record.port, typeof record.host === "string" ? record.host : "127.0.0.1"));
           }
@@ -195,7 +219,10 @@ class GuestDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
         clearTimeout(timer);
         this.sessions.delete(session.id);
         test?.onClose(code);
-        if (!listening) reject(new Error(stderr.trim() || `Elide exited with code ${code ?? "signal"} before its debugger listened.`));
+        if (listening) return;
+        // Output of a test run that was never debugged would read as the reason it could not start.
+        const unsupported = test && config.program?.endsWith(".py");
+        reject(new Error(unsupported ? PYTHON_TESTS_UNSUPPORTED : stderr.trim() || `Elide exited with code ${code ?? "signal"} before its debugger listened.`));
       },
     });
     if (test) test.cancel = run.cancel;
