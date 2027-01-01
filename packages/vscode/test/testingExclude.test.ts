@@ -106,6 +106,7 @@ test("exclusions and guest selections run only the requested tests, including re
     }));
     mock.module(source + "config.js", () => ({ readConfig: () => ({}), configuredInvocation: () => ({}) }));
     mock.module(source + "debug.js", () => ({ launchWithJdwp() {}, resolveAttachType() {} }));
+    mock.module(source + "guestDebug.js", () => ({ debugGuestTests() {} }));
     mock.module(source + "jetbrains.js", () => ({ isJetBrainsDebugger: () => false }));
     // Load only after installing the VS Code and Elide CLI module mocks.
     const { ElideTestController } = await import(source + "testing.ts");

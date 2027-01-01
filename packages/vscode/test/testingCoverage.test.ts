@@ -143,6 +143,7 @@ function runScenario(scenario: Scenario): void {
       configuredInvocation: () => scenario === "gate" ? { env: { ELIDE_COVERAGE_REPORT: path.join(root, "must-not-be-used.json") } } : {},
     }));
     mock.module(source + "debug.js", () => ({ launchWithJdwp() {}, resolveAttachType() {} }));
+    mock.module(source + "guestDebug.js", () => ({ debugGuestTests() {} }));
     mock.module(source + "jetbrains.js", () => ({ isJetBrainsDebugger: () => false }));
     const invocation = () => JSON.parse(fs.readFileSync(path.join(root, "invocation.json"), "utf8"));
     const assertCleaned = (artifact) => {
