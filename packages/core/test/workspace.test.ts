@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -402,22 +402,12 @@ describe("buildProjectModels", () => {
     expect(main.contentRoots.map((root) => root.path)).toContain(generated);
   });
 
-  test("one install at the root covers the workspace", async () => {
+  test("a workspace installs in the root and in each member, and not again when nothing changed", async () => {
     const { ws, cliAtRoot, installedIn } = workspace();
     await build(cliAtRoot);
-    expect(installedIn()).toEqual([ws]);
-  });
-
-  test("dependencies are installed even when the lockfile is newer than every manifest", async () => {
-    const { ws, cliAtRoot, installedIn } = workspace();
-    mkdirSync(path.join(ws, ".dev", "dependencies"), { recursive: true });
-    const lock = path.join(ws, ".dev", "elide.lock.v2.bin");
-    writeFileSync(lock, "lock");
-    const past = new Date(Date.now() - 60_000);
-    for (const dir of [ws, `${ws}/model`, `${ws}/cli`]) utimesSync(path.join(dir, "elide.pkl"), past, past);
+    expect(installedIn()).toEqual([ws, `${ws}/model`, `${ws}/cli`]);
     await build(cliAtRoot);
-    // The lockfile records Maven only, so it cannot say that npm and PyPI packages are in place.
-    expect(installedIn()).toEqual([ws]);
+    expect(installedIn()).toHaveLength(3);
   });
 
   test("a sibling's JAR becomes an exported dependency on the modules packaged into it, never a library", async () => {

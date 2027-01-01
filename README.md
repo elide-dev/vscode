@@ -50,7 +50,9 @@ Opening a folder that contains `elide.pkl` runs a **sync**:
    source conventions for every member, including `src/main/kotlin`; the extension does not reconstruct them
    from raw manifest defaults. Explicit source selectors remain intact. Before that, `elide info --json` reports the
    effective Elide version (the pinned one, when `.elideversion` pins one), its commands and its components.
-2. `elide install` — only when the lockfile (`.dev/elide.lock*.bin`) is older than the manifest.
+2. `elide install` — Maven, npm and PyPI packages, only when they are not in place: a manifest, a requirements file, a
+   lockfile, the classifiers, the build flags or the Elide version changed since the last install, or an installed
+   package is gone.
 3. The compile classpath of every compilable source set (plus the runtime and Android `provided` ones an Android
    project needs): one `elide classpath --json <set>:<usage>…` per project.
 4. `workspace.json` is written at the workspace folder root in the Kotlin LSP's JSON workspace format (one module per
@@ -66,9 +68,9 @@ project does not invoke: only the outermost manifest of each tree is imported, a
 trigger a sync.
 
 The exception is an Elide workspace: a root manifest declaring `workspace.members` is resolved with its members, the
-way the CLI builds them as one graph. `elide install` runs once at the root (the lockfile check weighs every member's
-manifest), and each member's classpath is then read by the CLI invoked in that member's directory. A member's
-classpath names a sibling's JAR as the path that sibling's build writes (`<member>/../<sibling>/.dev/artifacts/jar/…`);
+way the CLI builds them as one graph. `elide install` at the root covers the Maven packages of every member; npm and
+PyPI packages are installed in each member that needs them. Each member's classpath is then read by the CLI invoked in
+that member's directory. A member's classpath names a sibling's JAR as the path that sibling's build writes (`<member>/../<sibling>/.dev/artifacts/jar/…`);
 that entry is not a library but a module dependency on the source sets the JAR packages, exported so it carries
 through, which lets the Kotlin LSP resolve sibling code without building it. Once synced, every member is a project of
 its own for path-keyed features (code lenses, tests, tasks, debugging), and edits to its manifest resync the workspace.

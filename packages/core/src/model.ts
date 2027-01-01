@@ -17,6 +17,7 @@ import {
 } from "./android.js";
 import { buildTasksOf, unqualifiedTaskName, type BuildTaskInfo } from "./buildTasks.js";
 import { ElideCli, type ClasspathQuery, type RunOptions } from "./elide.js";
+import { installDependencies } from "./installs.js";
 import { resolveJdk, type Jdk, type ResolveJdkOptions } from "./jdk.js";
 import { DEFAULT_LIBRARIES_ROOT, libraryFor, type LibraryModel } from "./libraries.js";
 import { effectiveType, sourceSetPlatform, type AndroidArtifactKind, type Manifest, type SourceSet, type SourceSetType } from "./manifest.js";
@@ -264,11 +265,8 @@ export async function buildProjectModels(cli: ElideCli, manifest: Manifest, opts
     project.manifest = { ...project.manifest, sources };
   }
 
-  // Every time: Elide knows what each ecosystem is missing, and does nothing when that is nothing.
-  if (!opts.skipInstall) {
-    opts.onProgress?.("Installing dependencies");
-    await cli.install({ ...run, with: opts.installWith });
-  }
+  const installs = opts.skipInstall ? undefined : await installDependencies(projects, { elideVersion, with: opts.installWith }, run, (project) =>
+    opts.onProgress?.(project === projects[0] ? "Installing dependencies" : `Installing the npm and PyPI packages of ${path.relative(root, project.root)}`));
   let previewTasks: BuildTaskInfo[] | undefined;
   if (projects.some((p) => p.manifest.android)) {
     // A step of its own: with the install skipped, the listing would otherwise count towards reading the manifests.
@@ -327,6 +325,7 @@ export async function buildProjectModels(cli: ElideCli, manifest: Manifest, opts
     for (const r of resolved.slice(1)) r.model.workspaceRoot = root;
   }
   wireProjectDependencies(resolved);
+  await installs?.record();
   return resolved.map((r) => r.model);
 }
 

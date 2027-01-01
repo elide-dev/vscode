@@ -30,6 +30,7 @@ ts_project(
         "src/errors.ts",
         "src/index.ts",
         "src/init.ts",
+        "src/installs.ts",
         "src/invocation.ts",
         "src/jdk.ts",
         "src/jvmTests.ts",
